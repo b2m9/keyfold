@@ -85,11 +85,15 @@ const invalidIdentity = fc.oneof(
   fc.constant(undefined),
   fc.boolean(),
   fc.constant(Number.NaN),
+  fc.constant(-0),
+  fc.constant(Infinity),
+  fc.constant(-Infinity),
   fc.constant({}),
 );
 const invalidDeltaArbitrary = fc.oneof(
   identity.map((id) => ({ items: [{ id }, { id }] })),
   invalidIdentity.map((id) => ({ items: [{ id }] })),
+  invalidIdentity.map((id) => ({ items: [{ id, $delete: true }] })),
   fc.tuple(identity, identity).map(([id, sku]) => ({
     items: [
       {

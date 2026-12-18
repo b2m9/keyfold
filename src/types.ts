@@ -3,7 +3,7 @@ type Delete = typeof import("./sentinels.js").DELETE;
 export interface MergeOptions {
   /**
    * Maps a list path to its identity field. Identity values must be strings
-   * or numbers and are matched without coercion.
+   * or finite numbers other than -0 and are matched without coercion.
    *
    * @example `{ "order.items": "id" }`
    */

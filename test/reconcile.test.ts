@@ -89,6 +89,21 @@ describe("keyed-list reconciliation", () => {
     ]);
   });
 
+  test("keeps the base when a JSON-decoded delta restates zero, fractional, and string ids", () => {
+    const mergeIds = createMerger<{ items: Array<{ id: string | number; value: number }> }>({
+      keyBy: { items: "id" },
+    });
+    const base = {
+      items: [
+        { id: 0, value: 1 },
+        { id: -1.5, value: 2 },
+        { id: "x", value: 3 },
+      ],
+    };
+
+    expect(mergeIds(base, JSON.parse(JSON.stringify(base)))).toBe(base);
+  });
+
   test("shares unmentioned items and sibling subtrees", () => {
     const base = state();
     const next = merge(base, { items: [{ id: "b", quantity: 8 }] });
@@ -308,6 +323,9 @@ describe("ambiguity and failure safety", () => {
     ["null identity", [{ id: null }]],
     ["undefined identity", [{ id: undefined }]],
     ["NaN identity", [{ id: Number.NaN }]],
+    ["-0 identity", [{ id: -0 }]],
+    ["Infinity identity", [{ id: Infinity }]],
+    ["-Infinity identity", [{ id: -Infinity }]],
     ["object identity", [{ id: {} }]],
     ["duplicate delta identity", [{ id: "a" }, { id: "a" }]],
     [
@@ -327,6 +345,18 @@ describe("ambiguity and failure safety", () => {
     expect(() => merge(base, { items } as unknown as Delta<State>)).toThrow(KeyfoldMergeError);
     expect(base).toEqual(snapshot);
   });
+
+  test.each([-0, Infinity, -Infinity])(
+    "rejects %s as an identity in a touched base list without mutating it",
+    (id) => {
+      const base = state();
+      base.items.push({ id, sku: "UNSAFE", quantity: 1 });
+      const snapshot = structuredClone(base);
+
+      expect(() => merge(base, { items: [] })).toThrow(KeyfoldMergeError);
+      expect(base).toEqual(snapshot);
+    },
+  );
 
   test("detects duplicate ids in a touched base list, even for an empty list delta", () => {
     const base = state();
