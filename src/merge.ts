@@ -1,7 +1,7 @@
+import { KeyfoldMergeError } from "./errors.js";
 import { copyPlainObject, enumerableOwnKeys, isPlainObject, mentionedValue } from "./objects.js";
 import { compileOptions, ITEM, type PolicyNode } from "./paths.js";
 import { reconcile, type FoldContext } from "./reconcile.js";
-import { KeyfoldMergeError } from "./errors.js";
 import { DELETE, DELETE_TOKEN } from "./sentinels.js";
 import type { Delta, MergeOptions } from "./types.js";
 
@@ -22,9 +22,7 @@ const UNMENTIONED = Symbol("unmentioned");
  * returning, so invalid input can throw without ever partially mutating the
  * base tree, and a merge that changes nothing returns `base` by reference.
  *
- * The delta must be a plain object; anything else throws
- * `KeyfoldMergeError`. `Delta<T>` cannot fully enforce this for untyped or
- * structurally loose state types, or for parsed wire data.
+ * The delta must be a plain object; anything else throws `KeyfoldMergeError`.
  */
 export function createMerger<T, Atomic = never>(
   options: MergeOptions = {},

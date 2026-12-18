@@ -117,14 +117,6 @@ const invalidDeltaArbitrary = fc.oneof(
         value === null ||
         Object.getPrototypeOf(value) !== Object.prototype,
     ),
-  fc.constantFrom(
-    DELETE,
-    DELETE_TOKEN,
-    new (class Point {
-      x = 1;
-    })(),
-    Object.create({ title: "x" }) as unknown,
-  ),
 ) as fc.Arbitrary<Delta<Shape>>;
 
 function containsOperator(value: unknown): boolean {

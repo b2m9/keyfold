@@ -79,7 +79,7 @@ The original `state` is untouched. Unmentioned object fields and list items surv
 
 Creates a reusable `(base: T, delta: Delta<T, Atomic>) => T` function.
 
-The delta is always a plain object, because the top level is not a field: it is always an object merge, never a replacement or an operator. A merger throws `KeyfoldMergeError` before doing any work for any other delta, including `null`, an array, `DELETE`, `DELETE_TOKEN`, `undefined`, and class instances. `Delta<T>` cannot fully enforce this: an untyped merger accepts anything, a structurally loose `T` admits arrays and class instances, and parsed JSON skips the type entirely, so the runtime check is the guarantee.
+The delta must be a plain object: the top level is not a field, so it is always an object merge, never a replacement or an operator. Any other delta, including `null`, an array, `DELETE`, `DELETE_TOKEN`, `undefined`, or a class instance, throws `KeyfoldMergeError` before any work. `Delta<T>` cannot fully enforce this for an untyped merger, a structurally loose `T`, or parsed JSON, so the runtime check is the guarantee.
 
 ```ts
 const merge = createMerger<State>({
@@ -188,7 +188,6 @@ All configuration is validated when the merger is created: bad grammar, reserved
 
 ## Semantics
 
-- The delta itself must be a plain object; anything else throws `KeyfoldMergeError` and never replaces the state.
 - Plain objects deep-merge using own enumerable fields.
 - Keyed lists reconcile by identity; survivors retain base order and inserts append.
 - Unkeyed arrays, scalars, and non-plain objects replace wholesale.
