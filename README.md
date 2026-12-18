@@ -145,7 +145,7 @@ Deleting a missing field is a no-op all the way up the tree. For example,
 deleting `profile.nickname` from `{}` returns the original `{}` instead of
 creating `{ profile: {} }`.
 
-Inside a keyed list, `{ id, $delete: true }` removes the whole item. `$delete` is reserved on keyed items: any value other than `true` throws, and so does a tombstone carrying any further interpreted field. As during recursive object folding, unsafe keys are ignored and a field holding `undefined`, `$delete` included, is unmentioned, just as JSON drops it. Replacement values stay verbatim: a swapped-in item keeps an own `$delete: undefined` that JSON would drop.
+Inside a keyed list, `{ id, $delete: true }` removes the whole item. `$delete` is reserved on keyed items: any mentioned `$delete` value other than `true` throws, and so does a tombstone carrying any further interpreted field. As during recursive object folding, unsafe keys are ignored and a field holding `undefined`, `$delete` included, is unmentioned, just as JSON drops it. Replacement values stay verbatim: a swapped-in item keeps an own `$delete: undefined` that JSON would drop.
 
 For JSON transports, both sides can use the fixed exported token:
 
