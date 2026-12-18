@@ -22,7 +22,7 @@ class Model {
   }
 }
 
-const valid: Delta<Shape> = {
+export const valid: Delta<Shape> = {
   required: undefined,
   requiredUndefined: undefined,
   optional: DELETE,
@@ -34,60 +34,49 @@ const valid: Delta<Shape> = {
     { id: "d", $delete: true, note: undefined },
   ],
 };
-void valid;
 
-const requiredDelete: Delta<Shape> = {
+export const requiredDelete: Delta<Shape> = {
   // @ts-expect-error required properties cannot be deleted
   required: DELETE,
 };
-void requiredDelete;
 
-const requiredUndefinedDelete: Delta<Shape> = {
+export const requiredUndefinedDelete: Delta<Shape> = {
   // @ts-expect-error a required key stays required even when its value includes undefined
   requiredUndefined: DELETE,
 };
-void requiredUndefinedDelete;
 
-const nestedRequiredDelete: Delta<Shape> = {
+export const nestedRequiredDelete: Delta<Shape> = {
   nested: {
     // @ts-expect-error nested required properties cannot be deleted
     required: DELETE,
   },
 };
-void nestedRequiredDelete;
 
 const readonlyTags = ["a", "b"] as const;
-const readonlyArrayDelta: Delta<{ tags: readonly string[] }> = { tags: readonlyTags };
-void readonlyArrayDelta;
+export const readonlyArrayDelta: Delta<{ tags: readonly string[] }> = { tags: readonlyTags };
 
-const mutableArrayDelta: Delta<{ tags: string[] }> = {
+export const mutableArrayDelta: Delta<{ tags: string[] }> = {
   // @ts-expect-error a readonly replacement cannot be returned as a mutable array
   tags: readonlyTags,
 };
-void mutableArrayDelta;
 
-const atomicDelta: Delta<{ model: Model }, Model> = { model: new Model(2) };
-void atomicDelta;
+export const atomicDelta: Delta<{ model: Model }, Model> = { model: new Model(2) };
 
-const partialAtomicDelta: Delta<{ model: Model }, Model> = {
+export const partialAtomicDelta: Delta<{ model: Model }, Model> = {
   // @ts-expect-error caller-declared atomic values must be supplied whole
   model: { value: 2 },
 };
-void partialAtomicDelta;
 
-const errorDelta: Delta<{ error: Error }> = { error: new Error("updated") };
-void errorDelta;
+export const errorDelta: Delta<{ error: Error }> = { error: new Error("updated") };
 
-const partialErrorDelta: Delta<{ error: Error }> = {
+export const partialErrorDelta: Delta<{ error: Error }> = {
   // @ts-expect-error built-in errors must be supplied whole
   error: { message: "updated" },
 };
-void partialErrorDelta;
 
-const structuralErrorPayload: Delta<{ error: ErrorPayload }> = {
+export const structuralErrorPayload: Delta<{ error: ErrorPayload }> = {
   error: { message: "updated" },
 };
-void structuralErrorPayload;
 
 class HttpError extends Error {
   status = 500;
@@ -95,11 +84,9 @@ class HttpError extends Error {
 
 // Structural typing cannot tell a subclass with extra members from a payload
 // record, so partial deltas remain accepted; declare such classes as Atomic.
-const subclassErrorDelta: Delta<{ error: HttpError }> = { error: { status: 404 } };
-void subclassErrorDelta;
+export const subclassErrorDelta: Delta<{ error: HttpError }> = { error: { status: 404 } };
 
-const atomicSubclassErrorDelta: Delta<{ error: HttpError }, HttpError> = {
+export const atomicSubclassErrorDelta: Delta<{ error: HttpError }, HttpError> = {
   // @ts-expect-error atomic errors must be supplied whole
   error: { status: 404 },
 };
-void atomicSubclassErrorDelta;
