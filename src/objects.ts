@@ -24,9 +24,8 @@ export function enumerableOwnKeys(source: object): PropertyKey[] {
 
 /**
  * The value a field contributes at any position the fold interprets, or
- * undefined when it is unmentioned. A field holding undefined is unmentioned
- * so that spreading partials never clobbers, and a field JSON drops means
- * nothing in memory either.
+ * undefined when it is unmentioned. A field holding undefined is unmentioned,
+ * just as JSON drops it, so that spreading partials never clobbers.
  */
 export function mentionedValue(record: object, key: PropertyKey): unknown {
   // Unsafe keys are rejected before the read: a key the fold refuses to
