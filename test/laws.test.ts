@@ -93,6 +93,7 @@ const invalidIdentity = fc.oneof(
 const invalidDeltaArbitrary = fc.oneof(
   identity.map((id) => ({ items: [{ id }, { id }] })),
   invalidIdentity.map((id) => ({ items: [{ id }] })),
+  invalidIdentity.map((id) => ({ items: [{ id, $delete: true }] })),
   fc.tuple(identity, identity).map(([id, sku]) => ({
     items: [
       {

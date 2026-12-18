@@ -32,9 +32,11 @@ published package and types.
   configured with `replace` swap wholesale. Do not traverse, clone, sanitize,
   or interpret operators inside them.
 - **Keyed lists have stable order.** Match string and finite-number
-  identities (`-0` excluded) without coercion, since matching, the scalar
-  write, and JSON must agree on every identity. Retain surviving base order
-  and append new items in delta order. Missing or duplicate identities throw.
+  identities without coercion. `-0`, `NaN`, infinities, and other
+  non-string, non-number identities throw `KeyfoldMergeError`, since matching,
+  the scalar write, and JSON must agree on every identity. Retain surviving
+  base order and append new items in delta order. Missing or duplicate
+  identities throw.
 - **Deletes remain explicit and scoped.** `undefined` means unmentioned at
   every interpreted position, keyed items and tombstones included, `DELETE`
   removes an optional field, `DELETE_TOKEN` is interpreted only at object-field
