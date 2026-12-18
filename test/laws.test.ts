@@ -88,7 +88,6 @@ const invalidIdentity = fc.oneof(
 );
 const invalidDeltaArbitrary = fc.oneof(
   identity.map((id) => ({ items: [{ id }, { id }] })),
-  identity.map((id) => ({ items: [{ id, $delete: true, label: undefined }] })),
   invalidIdentity.map((id) => ({ items: [{ id }] })),
   fc.tuple(identity, identity).map(([id, sku]) => ({
     items: [
@@ -252,10 +251,19 @@ describe("wire safety", () => {
     const jsonSafeDelta = fc.record({
       title: unmentioned(fc.string()),
       profile: unmentioned(fc.record({ nickname: unmentioned(fc.string()) })),
+      // Patches carry an absent or undefined marker and tombstones carry an
+      // undefined field, so keyed items are held to the same rule.
       items: unmentioned(
-        fc.uniqueArray(fc.record({ id: identity, label: unmentioned(fc.string()) }), {
-          selector: (value) => value.id,
-        }),
+        fc.uniqueArray(
+          fc.oneof(
+            fc.record(
+              { id: identity, label: unmentioned(fc.string()), $delete: fc.constant(undefined) },
+              { requiredKeys: ["id"] },
+            ),
+            fc.record({ id: identity, $delete: fc.constant(true), label: fc.constant(undefined) }),
+          ),
+          { selector: (value) => value.id },
+        ),
       ),
     }) as fc.Arbitrary<Delta<Shape>>;
 

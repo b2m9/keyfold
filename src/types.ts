@@ -54,7 +54,7 @@ type DeltaItem<Element, Atomic> = Element extends Atomic
   : IsKnownOpaque<Element> extends true
     ? Element
     : Element extends object
-      ? Delta<Element, Atomic> & { readonly $delete?: true }
+      ? Delta<Element, Atomic> & { readonly $delete?: true | undefined }
       : Element;
 
 /** Structurally distinctive built-ins that the runtime fold never enters. */

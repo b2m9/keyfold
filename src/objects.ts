@@ -22,6 +22,19 @@ export function enumerableOwnKeys(source: object): PropertyKey[] {
   );
 }
 
+/**
+ * The value a delta field contributes, or undefined when the field is
+ * unmentioned. This is the single rule for every position the fold
+ * interprets, so a delta means the same in memory as after a JSON round trip.
+ */
+export function mentionedValue(record: object, key: PropertyKey): unknown {
+  // Unsafe keys are rejected before the read: a key the fold refuses to
+  // follow must not be followed to classify the delta either.
+  if (typeof key === "string" && UNSAFE_KEYS.has(key)) return undefined;
+  // undefined means "field not mentioned": spreading partials never clobbers.
+  return Object.hasOwn(record, key) ? (record as Record<PropertyKey, unknown>)[key] : undefined;
+}
+
 /** Shallow-copy a plain record without changing its prototype. */
 export function copyPlainObject(source: Record<string, unknown>): Record<string, unknown> {
   const target = Object.create(Object.getPrototypeOf(source)) as Record<string, unknown>;
