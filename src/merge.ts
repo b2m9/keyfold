@@ -1,4 +1,4 @@
-import { copyPlainObject, enumerableOwnKeys, isPlainObject, UNSAFE_KEYS } from "./objects.js";
+import { copyPlainObject, enumerableOwnKeys, isPlainObject, mentionedValue } from "./objects.js";
 import { compileOptions, ITEM, type PolicyNode } from "./paths.js";
 import { reconcile, type FoldContext } from "./reconcile.js";
 import { DELETE, DELETE_TOKEN } from "./sentinels.js";
@@ -83,22 +83,16 @@ function foldObject(
   path: string,
 ): Record<string, unknown> | typeof UNMENTIONED {
   const baseByKey = base as Record<PropertyKey, unknown>;
-  const deltaByKey = delta as Record<PropertyKey, unknown>;
   // Copied lazily, on the first write that changes something, so a delta that
   // changes nothing returns the base object by reference.
   let next: Record<PropertyKey, unknown> | undefined;
   let mentioned = false;
 
   for (const key of enumerableOwnKeys(delta)) {
-    // Unsafe keys are skipped before the read: a key the fold refuses to
-    // follow must not be followed to classify the delta either.
-    if (typeof key === "string" && UNSAFE_KEYS.has(key)) continue;
-
-    const value = deltaByKey[key];
-    // undefined means "field not mentioned": spreading partials never clobbers.
+    const value = mentionedValue(delta, key);
     if (value === undefined) continue;
 
-    // Past both guards the field is one the fold interprets, so the delta is
+    // Past this guard the field is one the fold interprets, so the delta is
     // an operation rather than an empty container, however it turns out.
     mentioned = true;
     const hasBase = Object.hasOwn(base, key);

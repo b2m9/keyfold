@@ -209,6 +209,39 @@ describe("keyed-list reconciliation", () => {
 
     expect(next.items).toEqual([{ id: "a", value: 1 }]);
   });
+
+  const [itemA, itemB] = state().items;
+  test.each([
+    [
+      "a tombstone with an undefined field",
+      [{ id: "a", $delete: true, quantity: undefined }],
+      [itemB],
+    ],
+    [
+      "a tombstone with an undefined symbol field",
+      [{ id: "a", $delete: true, [Symbol("patch")]: undefined }],
+      [itemB],
+    ],
+    [
+      "a patch with an undefined marker",
+      [{ id: "b", $delete: undefined, quantity: 5 }],
+      [itemA, { id: "b", sku: "GADGET", quantity: 5 }],
+    ],
+    [
+      "an insert with an undefined marker",
+      [{ id: "c", $delete: undefined, sku: "NEW", quantity: 1 }],
+      [itemA, itemB, { id: "c", sku: "NEW", quantity: 1 }],
+    ],
+  ])("treats an undefined field on %s as unmentioned", (_case, items, expected) => {
+    // An undefined field is erased by serialization, so the in-memory delta
+    // must mean exactly what its JSON form means.
+    const delta = { items } as Delta<State>;
+    const next = merge(state(), delta);
+
+    expect(next.items).toEqual(expected);
+    expect(next.items.some((item) => Object.hasOwn(item, "$delete"))).toBe(false);
+    expect(merge(state(), JSON.parse(JSON.stringify(delta)) as Delta<State>)).toEqual(next);
+  });
 });
 
 describe("item replacement", () => {
@@ -227,6 +260,18 @@ describe("item replacement", () => {
     expect(next.items[0]).toBe(base.items[0]);
     expect(next.items[1]).toEqual({ id: "b", quantity: 9 });
     expect(next.items[2]).toBe(inserted);
+  });
+
+  test("stores an undefined marker verbatim and replays to the same reference", () => {
+    // A swapped-in item is never sanitized, so the base check must accept the
+    // unmentioned marker it may carry or reapplying the delta would throw.
+    const inserted = { id: "c", $delete: undefined, sku: "NEW", quantity: 1 };
+    const delta: Delta<State> = { items: [inserted] };
+    const once = replaceItems(state(), delta);
+
+    expect(once.items.at(-1)).toBe(inserted);
+    expect(replaceItems(once, delta)).toBe(once);
+    expect(Object.hasOwn(inserted, "$delete")).toBe(true);
   });
 
   test("preserves DELETE as inert data inside a verbatim insert (documented UB)", () => {
@@ -273,7 +318,6 @@ describe("ambiguity and failure safety", () => {
       ],
     ],
     ["mixed tombstone", [{ id: "a", $delete: true, quantity: 2 }]],
-    ["mixed tombstone with undefined field", [{ id: "a", $delete: true, quantity: undefined }]],
     ["mixed tombstone with symbol-keyed field", [{ id: "a", $delete: true, [Symbol("patch")]: 2 }]],
     ["non-true tombstone", [{ id: "a", $delete: false }]],
   ])("throws for %s without mutating base", (_case, items) => {

@@ -31,10 +31,11 @@ published package and types.
 - **Keyed lists have stable order.** Match string and non-`NaN` number
   identities without coercion, retain surviving base order, and append new
   items in delta order. Missing or duplicate identities throw.
-- **Deletes remain explicit and scoped.** `undefined` means unmentioned,
-  `DELETE` removes an optional field, `DELETE_TOKEN` is interpreted only at
-  object-field positions when `wireDeletes` is enabled, and `$delete` is only a
-  keyed-item tombstone. Operators outside interpreted positions are data.
+- **Deletes remain explicit and scoped.** `undefined` means unmentioned at
+  every interpreted position, keyed items and tombstones included, `DELETE`
+  removes an optional field, `DELETE_TOKEN` is interpreted only at object-field
+  positions when `wireDeletes` is enabled, and `$delete` is only a keyed-item
+  tombstone. Operators outside interpreted positions are data.
 - **Policies compile once.** Reject malformed, contradictory, or unreachable
   path policy when the merger is created. A keyed-list item edge is entered
   only through reconciliation.

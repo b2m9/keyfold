@@ -1,5 +1,5 @@
 import { KeyfoldMergeError } from "./errors.js";
-import { enumerableOwnKeys, isPlainObject, UNSAFE_KEYS } from "./objects.js";
+import { enumerableOwnKeys, isPlainObject, mentionedValue } from "./objects.js";
 import type { PolicyNode } from "./paths.js";
 import { DELETE_TOKEN } from "./sentinels.js";
 
@@ -36,7 +36,9 @@ export function reconcile(
     }
     seenBaseIds.add(id);
 
-    if (Object.hasOwn(item, "$delete")) {
+    // A verbatim item swap may store an undefined marker; only a mentioned
+    // one is a tombstone that leaked into state.
+    if (mentionedValue(item, "$delete") !== undefined) {
       throw new KeyfoldMergeError(
         `base item ${show(id)} at '${path}' contains the reserved '$delete' field`,
       );
@@ -109,13 +111,12 @@ function readKeyedItem(
       `${source} item at '${path}' is not an object with identity field '${identityField}'`,
     );
   }
-  if (!Object.hasOwn(value, identityField)) {
+  const id = mentionedValue(value, identityField);
+  if (id === undefined) {
     throw new KeyfoldMergeError(
       `${source} item at '${path}' has no identity field '${identityField}'`,
     );
   }
-
-  const id = value[identityField];
   // Under the wire protocol the token cannot be an identity: the item fold
   // would consume it as a field delete and emit an item with no identity.
   if (wireDeletes && id === DELETE_TOKEN) {
@@ -135,19 +136,20 @@ function readKeyedItem(
 }
 
 function isTombstone(item: Record<string, unknown>, identityField: string, path: string): boolean {
-  if (!Object.hasOwn(item, "$delete")) return false;
-  if (item.$delete !== true) {
+  const marker = mentionedValue(item, "$delete");
+  if (marker === undefined) return false;
+  if (marker !== true) {
     throw new KeyfoldMergeError(
-      `'$delete' at '${path}' is reserved and must be true, got ${show(item.$delete)}`,
+      `'$delete' at '${path}' is reserved and must be true, got ${show(marker)}`,
     );
   }
 
-  // Purity is judged by the same key set the fold would merge: symbol keys
-  // are patch data, while unsafe keys are ignored everywhere and so cannot
-  // taint a tombstone.
+  // Purity is judged by the same rule the fold applies: symbol keys are
+  // patch data, while unsafe keys and undefined values are unmentioned
+  // everywhere and so cannot taint a tombstone.
   for (const key of enumerableOwnKeys(item)) {
     if (key === identityField || key === "$delete") continue;
-    if (typeof key === "string" && UNSAFE_KEYS.has(key)) continue;
+    if (mentionedValue(item, key) === undefined) continue;
     throw new KeyfoldMergeError(
       `tombstone at '${path}' must contain only '${identityField}' and '$delete'`,
     );

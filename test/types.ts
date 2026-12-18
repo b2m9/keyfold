@@ -30,6 +30,8 @@ const valid: Delta<Shape> = {
   items: [
     { id: "a", note: DELETE },
     { id: "b", $delete: true },
+    { id: "c", $delete: undefined },
+    { id: "d", $delete: true, note: undefined },
   ],
 };
 void valid;
