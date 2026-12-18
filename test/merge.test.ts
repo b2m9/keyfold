@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, test } from "vite-plus/test";
-import { createMerger, DELETE, type Delta } from "../src/index.js";
+import { createMerger, DELETE, DELETE_TOKEN, KeyfoldMergeError, type Delta } from "../src/index.js";
 
 interface Profile {
   name: string;
@@ -164,6 +164,51 @@ describe("object folding", () => {
     >[];
 
     for (const delta of deltas) expect(mergeUnknown(base, delta)).toEqual({ value: {} });
+  });
+});
+
+describe("top-level delta", () => {
+  type State = { title?: string; tasks: { id: string }[] };
+  const options = { keyBy: { tasks: "id" } };
+  const mergers = [
+    createMerger<State>(options),
+    createMerger<State>({ ...options, wireDeletes: true }),
+  ];
+
+  class Task {
+    id = "a";
+  }
+
+  test.each([
+    ["null", null],
+    ["an empty array", []],
+    ["a keyed-looking array", [{ id: "a" }]],
+    ["DELETE", DELETE],
+    ["DELETE_TOKEN", DELETE_TOKEN],
+    ["undefined", undefined],
+    ["a number", 1],
+    ["a string", "title"],
+    ["a boolean", true],
+    ["a bigint", 1n],
+    ["a symbol", Symbol("delta")],
+    ["a Date", new Date("2026-07-07")],
+    ["a Map", new Map([["title", "x"]])],
+    ["a class instance", new Task()],
+    ["an object with a custom prototype", Object.create({ title: "x" }) as unknown],
+    ["a record built in another realm", runInNewContext("({ title: 'x' })") as unknown],
+  ])("rejects %s without touching the base", (_case, delta) => {
+    for (const merge of mergers) {
+      const base: State = { tasks: [{ id: "a" }] };
+      const snapshot = structuredClone(base);
+
+      expect(() => merge(base, delta as Delta<State>)).toThrow(KeyfoldMergeError);
+      expect(base).toEqual(snapshot);
+    }
+  });
+
+  test("folds a null-prototype delta", () => {
+    const delta = Object.assign(Object.create(null) as Delta<State>, { title: "x" });
+    expect(mergers[0]!({ tasks: [] }, delta)).toEqual({ title: "x", tasks: [] });
   });
 });
 
