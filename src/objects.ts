@@ -25,7 +25,8 @@ export function enumerableOwnKeys(source: object): PropertyKey[] {
 /**
  * The value a delta field contributes, or undefined when the field is
  * unmentioned. This is the single rule for every position the fold
- * interprets, so a delta means the same in memory as after a JSON round trip.
+ * interprets, so a field holding undefined, which JSON drops, is ignored there
+ * in memory too.
  */
 export function mentionedValue(record: object, key: PropertyKey): unknown {
   // Unsafe keys are rejected before the read: a key the fold refuses to

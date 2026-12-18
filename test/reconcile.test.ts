@@ -271,6 +271,7 @@ describe("item replacement", () => {
 
     expect(once.items.at(-1)).toBe(inserted);
     expect(replaceItems(once, delta)).toBe(once);
+    expect(Object.hasOwn(inserted, "$delete")).toBe(true);
   });
 
   test("preserves DELETE as inert data inside a verbatim insert (documented UB)", () => {
