@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, test } from "vite-plus/test";
-import { createMerger, DELETE, type Delta } from "../src/index.js";
+import { createMerger, DELETE, DELETE_TOKEN, KeyfoldMergeError, type Delta } from "../src/index.js";
 
 interface Profile {
   name: string;
@@ -164,6 +164,38 @@ describe("object folding", () => {
     >[];
 
     for (const delta of deltas) expect(mergeUnknown(base, delta)).toEqual({ value: {} });
+  });
+});
+
+describe("top-level delta", () => {
+  type State = { title?: string; tasks: { id: string }[] };
+  // Wire deletes enabled, so a top-level `DELETE_TOKEN` would otherwise be interpreted.
+  const merge = createMerger<State>({ keyBy: { tasks: "id" }, wireDeletes: true });
+
+  class Task {
+    id = "a";
+  }
+
+  test.each([
+    ["null", null],
+    ["an empty array", []],
+    ["a keyed-looking array", [{ id: "a" }]],
+    ["DELETE", DELETE],
+    ["DELETE_TOKEN", DELETE_TOKEN],
+    ["undefined", undefined],
+    ["a class instance", new Task()],
+    ["a record built in another realm", runInNewContext("({ title: 'x' })") as unknown],
+  ])("rejects %s without touching the base", (_case, delta) => {
+    const base: State = { tasks: [{ id: "a" }] };
+    const snapshot = structuredClone(base);
+
+    expect(() => merge(base, delta as Delta<State>)).toThrow(KeyfoldMergeError);
+    expect(base).toEqual(snapshot);
+  });
+
+  test("folds a null-prototype delta", () => {
+    const delta = Object.assign(Object.create(null) as Delta<State>, { title: "x" });
+    expect(merge({ tasks: [] }, delta)).toEqual({ title: "x", tasks: [] });
   });
 });
 

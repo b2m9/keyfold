@@ -25,6 +25,9 @@ published package and types.
   reference-idempotent only when every replacement value is unchanged under
   `Object.is`; ordinary JSON parsing allocates fresh object and array
   replacements. Do not promise more than that.
+- **The top-level delta is a plain object.** It is not a field, so anything
+  else, operators included, throws `KeyfoldMergeError` before any work and
+  never replaces the state.
 - **Replacement is a boundary.** Unkeyed arrays, non-plain objects, and paths
   configured with `replace` swap wholesale. Do not traverse, clone, sanitize,
   or interpret operators inside them.

@@ -79,6 +79,8 @@ The original `state` is untouched. Unmentioned object fields and list items surv
 
 Creates a reusable `(base: T, delta: Delta<T, Atomic>) => T` function.
 
+The delta must be a plain object: the top level is not a field, so it is always an object merge, never a replacement or an operator. Any other delta, including `null`, an array, `DELETE`, `DELETE_TOKEN`, `undefined`, or a class instance, throws `KeyfoldMergeError` before any work. `Delta<T>` cannot fully enforce this for an untyped merger, a structurally loose `T`, or parsed JSON, so the runtime check is the guarantee.
+
 ```ts
 const merge = createMerger<State>({
   keyBy: {
@@ -168,7 +170,7 @@ list unkeyed on a merger where wholesale replacement is what you mean.
 
 ### Errors
 
-`createMerger` throws `KeyfoldConfigError` for malformed or contradictory options. A merger throws `KeyfoldMergeError` for the keyed-list protocol violations it detects, such as invalid or duplicate identities, malformed tombstones, and reserved values. Other out-of-contract input is not necessarily detected, and some of it throws natively instead — a cycle the fold recurses through raises `RangeError`. Both classes are exported for `instanceof` matching, and a throw never leaves a partially merged tree behind.
+`createMerger` throws `KeyfoldConfigError` for malformed or contradictory options. A merger throws `KeyfoldMergeError` for a delta that is not a plain object and for the keyed-list protocol violations it detects, such as invalid or duplicate identities, malformed tombstones, and reserved values. Other out-of-contract input is not necessarily detected, and some of it throws natively instead — a cycle the fold recurses through raises `RangeError`. Both classes are exported for `instanceof` matching, and a throw never leaves a partially merged tree behind.
 
 ## Paths
 
@@ -180,7 +182,7 @@ Paths are dot-separated property names. `[]` means “inside each keyed item of 
 "order.items[].components[]";
 ```
 
-There are no wildcards, indices, root tokens, or escaping. Properties containing `.`, `[`, or `]` are not addressable in v1. The root cannot be keyed; wrap a top-level array in an object when it needs reconciliation.
+There are no wildcards, indices, root tokens, or escaping. Properties containing `.`, `[`, or `]` are not addressable in v1. The root is always an object merge and cannot be keyed or replaced, so wrap a top-level array in a field: `createMerger<{ items: Item[] }>()`, not `createMerger<Item[]>()`.
 
 All configuration is validated when the merger is created: bad grammar, reserved names, duplicates, `[]` segments under lists that have no key, policies made unreachable by a broader `replace`, and a path that is both keyed and replaced all throw. Paths are never checked against `T` or runtime data.
 
@@ -209,7 +211,7 @@ A merge recursively follows only the fields a delta names, so unmentioned subtre
 
 Config paths are trusted strings. Bad grammar and contradictory policies throw when the merger is created. A `keyBy` policy then affects a merge only when the delta at that path is an array: reconciliation validates every delta item, and every base item too when the base is an array, treating a non-array base as empty. A non-array delta bypasses reconciliation entirely and follows ordinary merge semantics, so an object there merges rather than reconciles. A typo such as `"order.itmes"` is valid syntax, so the real `order.items` stays unkeyed and quietly replaces wholesale.
 
-Validating wire input is the caller's job. During keyed-list reconciliation `keyfold` performs limited protocol checks — item shape, identity presence, type and uniqueness, tombstone form, reserved values — and recursive object folds ignore unsafe keys, while replacement boundaries keep them as data. It does not validate your application schema and cannot make untrusted input trusted, so it is not a schema validator or a trust boundary. Validating a delta is also not the same as validating full state: deltas are partial and can carry tombstones or the wire token. `Delta<T>` prevents the in-memory `DELETE` symbol from deleting required fields, but that static protection cannot extend to `DELETE_TOKEN`: TypeScript cannot exclude one reserved literal from a general `string` field.
+Validating wire input is the caller's job. `keyfold` checks that the delta itself is a plain object, and during keyed-list reconciliation it performs limited protocol checks — item shape, identity presence, type and uniqueness, tombstone form, reserved values — and recursive object folds ignore unsafe keys, while replacement boundaries keep them as data. It does not validate your application schema and cannot make untrusted input trusted, so it is not a schema validator or a trust boundary. Validating a delta is also not the same as validating full state: deltas are partial and can carry tombstones or the wire token. `Delta<T>` prevents the in-memory `DELETE` symbol from deleting required fields, but that static protection cannot extend to `DELETE_TOKEN`: TypeScript cannot exclude one reserved literal from a general `string` field.
 
 `Delta<T>` cannot know which arrays are keyed. It admits `$delete` on object array items, then runtime policy decides whether that operator is meaningful. Likewise, the type cannot prove that a newly inserted keyed item or a wholesale replacement contains every field your application needs.
 
@@ -217,7 +219,7 @@ Identity fields are the caller's central responsibility: they must remain stable
 
 Inputs are assumed to be finite, JSON-shaped trees. A cycle the fold recurses through overflows the call stack, and `keyfold` spends no cycles detecting one. A cycle it never recurses through is simply data: one in a branch the delta leaves unmentioned, or inside a value taken verbatim, passes through untouched.
 
-Inputs are also assumed to come from one JavaScript realm. A plain object is one carrying this realm's `Object.prototype`, or none at all; a record built in a `vm` context or an iframe carries that realm's `Object.prototype` instead, so `keyfold` reads it as an opaque value and replaces wholesale, dropping the fields the delta leaves unmentioned. No test reliably separates such a record from a class instance, because every available signal is either realm-scoped or writable by the object's author. Pass foreign data through `structuredClone` to bring it into the receiving realm before merging.
+Inputs are also assumed to come from one JavaScript realm. A plain object is one carrying this realm's `Object.prototype`, or none at all; a record built in a `vm` context or an iframe carries that realm's `Object.prototype` instead, so `keyfold` reads it as an opaque value: at a field it replaces wholesale, dropping the fields the delta leaves unmentioned, and as the delta itself it throws `KeyfoldMergeError`. No test reliably separates such a record from a class instance, because every available signal is either realm-scoped or writable by the object's author. Pass foreign data through `structuredClone` to bring it into the receiving realm before merging.
 
 ## License
 

@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, test } from "vite-plus/test";
-import { createMerger, DELETE, DELETE_TOKEN, type Delta } from "../src/index.js";
+import { createMerger, DELETE, DELETE_TOKEN, KeyfoldMergeError, type Delta } from "../src/index.js";
 
 interface Component {
   sku: string;
@@ -27,6 +27,7 @@ const options = {
   replace: ["meta"],
 } as const;
 const merge = createMerger<Shape>(options);
+const mergeWire = createMerger<Shape>({ ...options, wireDeletes: true });
 const identity = fc.string({ minLength: 1, maxLength: 12 });
 
 const component = fc.record({ sku: identity, value: fc.integer() }, { requiredKeys: ["sku"] });
@@ -100,6 +101,22 @@ const invalidDeltaArbitrary = fc.oneof(
       },
     ],
   })),
+  // The top level is not a field, so nothing but a plain object is a delta.
+  fc
+    .anything({
+      withBigInt: true,
+      withBoxedValues: true,
+      withDate: true,
+      withMap: true,
+      withSet: true,
+      withTypedArray: true,
+    })
+    .filter(
+      (value) =>
+        typeof value !== "object" ||
+        value === null ||
+        Object.getPrototypeOf(value) !== Object.prototype,
+    ),
 ) as fc.Arbitrary<Delta<Shape>>;
 
 function containsOperator(value: unknown): boolean {
@@ -210,7 +227,8 @@ describe("algebraic laws", () => {
     fc.assert(
       fc.property(baseArbitrary, invalidDeltaArbitrary, (base, delta) => {
         const snapshot = structuredClone(base);
-        expect(() => merge(base, delta)).toThrow();
+        expect(() => merge(base, delta)).toThrow(KeyfoldMergeError);
+        expect(() => mergeWire(base, delta)).toThrow(KeyfoldMergeError);
         expect(base).toEqual(snapshot);
       }),
       { numRuns: 200 },
@@ -219,7 +237,6 @@ describe("algebraic laws", () => {
 });
 
 describe("wire safety", () => {
-  const mergeWire = createMerger<Shape>({ ...options, wireDeletes: true });
   const wireString = fc.oneof(fc.string(), fc.constant(DELETE_TOKEN));
   const wireDelta = fc
     .record(
