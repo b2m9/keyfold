@@ -31,9 +31,10 @@ published package and types.
 - **Replacement is a boundary.** Unkeyed arrays, non-plain objects, and paths
   configured with `replace` swap wholesale. Do not traverse, clone, sanitize,
   or interpret operators inside them.
-- **Keyed lists have stable order.** Match string and non-`NaN` number
-  identities without coercion, retain surviving base order, and append new
-  items in delta order. Missing or duplicate identities throw.
+- **Keyed lists have stable order.** Match string and finite-number
+  identities (`-0` excluded) without coercion, since matching, the scalar
+  write, and JSON must agree on every identity. Retain surviving base order
+  and append new items in delta order. Missing or duplicate identities throw.
 - **Deletes remain explicit and scoped.** `undefined` means unmentioned at
   every interpreted position, keyed items and tombstones included, `DELETE`
   removes an optional field, `DELETE_TOKEN` is interpreted only at object-field

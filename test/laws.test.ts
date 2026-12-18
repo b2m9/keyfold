@@ -85,6 +85,9 @@ const invalidIdentity = fc.oneof(
   fc.constant(undefined),
   fc.boolean(),
   fc.constant(Number.NaN),
+  fc.constant(-0),
+  fc.constant(Infinity),
+  fc.constant(-Infinity),
   fc.constant({}),
 );
 const invalidDeltaArbitrary = fc.oneof(

@@ -124,14 +124,20 @@ function readKeyedItem(
       `identity field '${identityField}' at '${path}' cannot use the reserved wire token`,
     );
   }
-  // Map keying is SameValueZero; with NaN banned it behaves exactly like ===,
-  // so {id: 1} and {id: '1'} stay distinct items.
-  if (typeof id === "string" || (typeof id === "number" && !Number.isNaN(id))) {
+  // An identity must match only the scalar its item already holds and survive
+  // a JSON round trip. That rules out NaN, -0, which Map keying matches with 0
+  // while the item fold tells them apart, and the infinities, which JSON
+  // writes as null. What remains compares the same under SameValueZero, ===
+  // and Object.is, so {id: 1} and {id: '1'} stay distinct items.
+  if (
+    typeof id === "string" ||
+    (typeof id === "number" && Number.isFinite(id) && !Object.is(id, -0))
+  ) {
     return { id, item: value };
   }
 
   throw new KeyfoldMergeError(
-    `identity field '${identityField}' of ${source} item at '${path}' must be a string or number, got ${show(id)}`,
+    `identity field '${identityField}' of ${source} item at '${path}' must be a string or a finite number other than -0, got ${show(id)}`,
   );
 }
 
@@ -159,5 +165,6 @@ function isTombstone(item: Record<string, unknown>, identityField: string, path:
 }
 
 function show(value: unknown): string {
-  return typeof value === "string" ? `'${value}'` : String(value);
+  if (typeof value === "string") return `'${value}'`;
+  return Object.is(value, -0) ? "-0" : String(value);
 }
