@@ -36,17 +36,10 @@ export function mentionedValue(record: object, key: PropertyKey): unknown {
 
 /** Shallow-copy a plain record without changing its prototype. */
 export function copyPlainObject(source: Record<string, unknown>): Record<string, unknown> {
-  const target = Object.create(Object.getPrototypeOf(source)) as Record<string, unknown>;
-  const sourceByKey = source as Record<PropertyKey, unknown>;
-
-  for (const key of enumerableOwnKeys(source)) {
-    Object.defineProperty(target, key, {
-      configurable: true,
-      enumerable: true,
-      value: sourceByKey[key],
-      writable: true,
-    });
-  }
-
-  return target;
+  // Both forms create own data properties, so an own '__proto__' key stays
+  // inert data: spread defines them by construction, and assign's writes find
+  // no inherited setter on a null-prototype target.
+  return Object.getPrototypeOf(source) === null
+    ? Object.assign(Object.create(null) as Record<string, unknown>, source)
+    : { ...source };
 }
