@@ -121,26 +121,26 @@ Use an absolute path for `--baseline`, since the script runs in `bench/`.
 
 ### Throughput
 
-_1a94245, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 15.6, 2026-12-19_
+_165d7cd, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 1.7, 2026-12-19_
 
 Ops per CPU second, higher is better; a W5 op is all 1,000 frames. `±` is the
 relative margin of error of the mean.
 
 | contender                          | W1 update 1 of 10k | W2 +10 −10 ~50 of 10k | W3 deep config, 3 leaves | W4 no-op (restated values) | W5 1000-frame stream |
 | ---------------------------------- | -----------------: | --------------------: | -----------------------: | -------------------------: | -------------------: |
-| keyfold                            |        1,472 ±2.8% |           1,290 ±1.9% |            392,462 ±0.2% |                1,506 ±1.9% |            135 ±0.6% |
-| spread reducer (hand-written)      |        1,859 ±2.3% |           1,475 ±1.7% |            496,614 ±0.3% |                1,839 ±1.9% |            217 ±1.5% |
-| immer produce (recipe)             |          357 ±6.7% |            44.8 ±4.0% |            143,551 ±0.6% |                  529 ±1.2% |           41.3 ±0.6% |
-| immer applyPatches                 |        6,664 ±2.5% |            49.3 ±2.1% |            193,474 ±0.3% |              330,109 ±0.3% |            337 ±0.4% |
-| mutative create (recipe)           |          557 ±2.1% |             197 ±2.8% |            245,330 ±0.3% |                  570 ±1.8% |           47.4 ±0.3% |
-| replaceEqualDeep (snapshot)        |          222 ±0.4% |             228 ±1.0% |              3,134 ±0.5% |                  220 ±0.3% |           7.11 ±0.1% |
-| lodash.merge + structuredClone     |          117 ±1.9% |                   n/a |              1,985 ±0.2% |                  118 ±1.9% |                  n/a |
-| json-merge-patch + structuredClone |          119 ±1.1% |             120 ±1.1% |              1,995 ±0.2% |                  121 ±0.8% |           3.30 ±0.9% |
-| fast-json-patch applyPatch         |          152 ±1.5% |             149 ±1.9% |              2,619 ±1.7% |                  153 ±0.9% |           8.37 ±0.4% |
+| keyfold                            |        1,603 ±1.5% |           1,378 ±1.2% |            401,221 ±0.3% |                1,586 ±1.4% |            137 ±0.4% |
+| spread reducer (hand-written)      |        2,018 ±1.4% |           1,593 ±1.3% |            518,942 ±0.3% |                2,042 ±1.2% |            224 ±0.4% |
+| immer produce (recipe)             |          518 ±1.1% |            48.0 ±1.4% |            151,683 ±0.3% |                  571 ±1.0% |           42.0 ±0.4% |
+| immer applyPatches                 |        7,852 ±0.2% |            51.8 ±1.3% |            201,580 ±0.4% |              349,519 ±0.3% |            342 ±0.4% |
+| mutative create (recipe)           |          610 ±1.0% |             155 ±6.0% |            256,117 ±0.4% |                  631 ±0.9% |           48.2 ±0.2% |
+| replaceEqualDeep (snapshot)        |          232 ±0.3% |             226 ±1.4% |              3,136 ±1.1% |                  228 ±0.4% |           7.14 ±0.7% |
+| lodash.merge + structuredClone     |          124 ±1.2% |                   n/a |              2,049 ±0.3% |                  121 ±1.3% |                  n/a |
+| json-merge-patch + structuredClone |          126 ±1.0% |             124 ±1.4% |              2,055 ±0.5% |                  123 ±1.2% |           3.37 ±0.1% |
+| fast-json-patch applyPatch         |          164 ±0.7% |             164 ±0.9% |              2,709 ±0.7% |                  164 ±0.8% |           8.60 ±0.2% |
 
 ### Structural sharing
 
-_1a94245, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 15.6, 2026-12-19_
+_165d7cd, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 1.7, 2026-12-19_
 
 | contender                          | W1 update 1 of 10k | W2 +10 −10 ~50 of 10k | W3 deep config, 3 leaves |       W4 no-op (restated values) |                  W5 1000-frame stream |
 | ---------------------------------- | -----------------: | --------------------: | -----------------------: | -------------------------------: | ------------------------------------: |
@@ -186,50 +186,50 @@ compares a build with a copy of itself, which bounds method noise.
 
 Against v0.2.0:
 
-_1a94245, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 10.9, 2026-12-19; baseline v0.2.0 (`3eb6a6f`); 6 rounds of 500 ms_
+_165d7cd, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 1.7, 2026-12-19; baseline v0.2.0 (`3eb6a6f`); 6 rounds of 500 ms_
 
-| workload                   | median ratio |       range | speed-up | verdict                                                   |
-| -------------------------- | -----------: | ----------: | -------: | --------------------------------------------------------- |
-| W1 update 1 of 10k         |        1.070 | 1.049–1.075 |    0.93× | ok                                                        |
-| W2 +10 −10 ~50 of 10k      |        1.021 | 0.991–1.028 |    0.98× | ok                                                        |
-| W3 deep config, 3 leaves   |        0.257 | 0.252–0.262 |    3.89× | ok                                                        |
-| W4 no-op (restated values) |        1.072 | 1.032–1.116 |    0.93× | ok; range straddles the limit: rerun with a longer --time |
-| W5 1000-frame stream       |        0.906 | 0.893–0.913 |    1.10× | ok                                                        |
+| workload                   | median ratio |       range | speed-up | verdict |
+| -------------------------- | -----------: | ----------: | -------: | ------- |
+| W1 update 1 of 10k         |        1.075 | 1.073–1.079 |    0.93× | ok      |
+| W2 +10 −10 ~50 of 10k      |        1.026 | 1.005–1.046 |    0.97× | ok      |
+| W3 deep config, 3 leaves   |        0.252 | 0.250–0.254 |    3.97× | ok      |
+| W4 no-op (restated values) |        1.088 | 1.082–1.094 |    0.92× | ok      |
+| W5 1000-frame stream       |        0.918 | 0.901–0.920 |    1.09× | ok      |
 
 Against `origin/main` (`b912fa2`):
 
-_1a94245, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 10.0, 2026-12-19; baseline `origin/main` (`b912fa2`); 6 rounds of 500 ms_
+_165d7cd, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 1.4, 2026-12-19; baseline `origin/main` (`b912fa2`); 6 rounds of 500 ms_
 
 | workload                   | median ratio |       range | speed-up | verdict |
 | -------------------------- | -----------: | ----------: | -------: | ------- |
-| W1 update 1 of 10k         |        1.005 | 0.981–1.030 |    1.00× | ok      |
-| W2 +10 −10 ~50 of 10k      |        0.951 | 0.945–0.955 |    1.05× | ok      |
-| W3 deep config, 3 leaves   |        0.253 | 0.249–0.258 |    3.96× | ok      |
-| W4 no-op (restated values) |        1.005 | 0.987–1.019 |    1.00× | ok      |
-| W5 1000-frame stream       |        0.858 | 0.851–0.866 |    1.17× | ok      |
+| W1 update 1 of 10k         |        1.001 | 0.997–1.002 |    1.00× | ok      |
+| W2 +10 −10 ~50 of 10k      |        0.950 | 0.945–0.954 |    1.05× | ok      |
+| W3 deep config, 3 leaves   |        0.255 | 0.253–0.256 |    3.91× | ok      |
+| W4 no-op (restated values) |        1.003 | 0.992–1.005 |    1.00× | ok      |
+| W5 1000-frame stream       |        0.859 | 0.848–0.866 |    1.16× | ok      |
 
 Control, the same build against a copy of itself:
 
-_1a94245, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 18.4, 2026-12-19; baseline a copy of the same build; 6 rounds of 500 ms_
+_165d7cd, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 1.3, 2026-12-19; baseline a copy of the same build; 6 rounds of 500 ms_
 
 | workload                   | median ratio |       range | speed-up | verdict |
 | -------------------------- | -----------: | ----------: | -------: | ------- |
-| W1 update 1 of 10k         |        0.997 | 0.956–1.004 |    1.00× | ok      |
-| W2 +10 −10 ~50 of 10k      |        1.006 | 0.998–1.014 |    0.99× | ok      |
-| W3 deep config, 3 leaves   |        0.993 | 0.976–1.005 |    1.01× | ok      |
-| W4 no-op (restated values) |        1.010 | 0.998–1.038 |    0.99× | ok      |
-| W5 1000-frame stream       |        1.003 | 0.996–1.023 |    1.00× | ok      |
+| W1 update 1 of 10k         |        0.993 | 0.983–0.995 |    1.01× | ok      |
+| W2 +10 −10 ~50 of 10k      |        1.003 | 0.985–1.017 |    1.00× | ok      |
+| W3 deep config, 3 leaves   |        0.996 | 0.978–1.014 |    1.00× | ok      |
+| W4 no-op (restated values) |        1.002 | 0.997–1.006 |    1.00× | ok      |
+| W5 1000-frame stream       |        1.000 | 0.995–1.012 |    1.00× | ok      |
 
 The W1 and W4 cost against v0.2.0 does not come from the copy: against
-`origin/main` both are at 1.005. It predates this change.
+`origin/main` they are at 1.001 and 1.003. It predates this change.
 
 ## Wins
 
 - **Keyed lists against the draft libraries.** On the 10,000-item list
-  keyfold is 4.1× Immer and 2.6× Mutative for one update (W1), and 29× Immer
-  and 6.5× Mutative for the churn delta (W2). An idiomatic recipe drafts
+  keyfold is 3.1× Immer and 2.6× Mutative for one update (W1), and 29× Immer
+  and 8.9× Mutative for the churn delta (W2). An idiomatic recipe drafts
   every element it indexes, and `splice` on a draft is expensive.
-- **Deep objects against the other sharing appliers.** On W3 keyfold is 2.7×
+- **Deep objects against the other sharing appliers.** On W3 keyfold is 2.6×
   Immer, 1.6× Mutative and 2.0× Immer `applyPatches`.
 - **Sharing.** keyfold, Immer and Mutative keep every untouched reference and
   return the previous state on all 226 frames of W5 that change nothing. The
@@ -245,8 +245,8 @@ The W1 and W4 cost against v0.2.0 does not come from the copy: against
 
 ## Losses
 
-- **The hand-written reducer is faster on every workload.** It is 1.27×
-  keyfold on deep config (W3), 1.6× on the stream (W5) and 1.1–1.3× on the
+- **The hand-written reducer is faster on every workload.** It is 1.29×
+  keyfold on deep config (W3), 1.6× on the stream (W5) and 1.2–1.3× on the
   list workloads. It checks nothing and never returns the previous state on
   a no-op, but it is the speed to beat.
 - **The stream trails index-addressed patches.** Immer `applyPatches` is 2.5×
@@ -254,12 +254,12 @@ The W1 and W4 cost against v0.2.0 does not come from the copy: against
   reconciliation scans and validates every base item of that list, even when
   the frame touches one widget.
 - **A no-op still costs O(list).** W4 returns `base`, but only after
-  validating all 10,000 base items: 1,506 ops/s against 330,109 for
+  validating all 10,000 base items: 1,586 ops/s against 349,519 for
   `applyPatches` with a patch that restates the same values. A no-op must not
   hide corrupt identities, and this is the price of identity addressing over
   index addressing.
-- **Index-addressed patches win single updates.** `applyPatches` is 4.5×
-  keyfold on W1 when the producer knows the client's order, and loses 26× on
+- **Index-addressed patches win single updates.** `applyPatches` is 4.9×
+  keyfold on W1 when the producer knows the client's order, and loses 27× on
   W2's removals.
 - **keyfold is not the smallest.** The hand-written reducer (0.29 KiB),
   `replaceEqualDeep` (0.49 KiB) and json-merge-patch (0.58 KiB) are a fraction
