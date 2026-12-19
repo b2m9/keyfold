@@ -3,7 +3,9 @@
 `@b2m9/keyfold` immutably folds partial deltas into plain state trees, with
 identity-keyed list reconciliation. The public contract and limits are in
 `README.md`; the type contract is in `src/types.ts`; the executable laws are in
-`test/laws.test.ts`. Read those first. This file records the constraints the
+`test/laws.test.ts`, next to the executable reference model in
+`test/fuzz/model.ts`, which the fuzz suite compares with the library on every
+generated delta sequence. Read those first. This file records the constraints the
 compiler cannot enforce and how changes are made here.
 
 ## Toolchain
@@ -12,6 +14,9 @@ ESM-only, Node >=22. The project uses Vite+ (`vp`) with pnpm. Run
 `vp test run` while iterating and `vp run check` before handing off; the full
 check verifies formatting, lints, type-checks, tests, builds, and validates the
 published package and types.
+The fuzz properties run `FUZZ_RUNS` cases each (2000 by default); a campaign is
+`FUZZ_RUNS=1000000 vp test run --testTimeout=0`, and a reported failure replays
+with the same `FUZZ_RUNS` plus `FUZZ_SEED=<seed>`.
 `bench/` is a private, unpublished workspace package. Run
 `vp run @b2m9/keyfold-bench#compare --baseline <main build>` for changes that
 may affect performance; the method is in `docs/benchmarks.md`.
@@ -78,6 +83,8 @@ or RFC 7396 implementation.
   wire data, or complete inserted items.
 - Preserve focused regression tests at semantic boundaries, and extend the law
   tests when a change affects a library-wide invariant.
+- A semantic change updates the reference model and its generators with the
+  code.
 
 ## Comments
 

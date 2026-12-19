@@ -1,0 +1,231 @@
+/**
+ * A second, deliberately naive implementation of the fold described in the
+ * README, compared against the library on every generated case. It builds
+ * every merged container fresh and leaves reference sharing to one rule in
+ * `difference`. A disagreement is triaged against the README, not assumed to
+ * be a library bug.
+ */
+import { DELETE, DELETE_TOKEN, type MergeOptions } from "../../src/index.js";
+
+export class ModelError extends Error {}
+
+type Key = string | symbol;
+type Fields = Record<Key, unknown>;
+type Identity = string | number;
+
+/** A slot with no own field, distinct from a field that holds `undefined`. */
+const ABSENT = Symbol("absent");
+const UNSAFE = new Set<Key>(["__proto__", "constructor", "prototype"]);
+
+/** Every container the model builds, mapped to the base slot it was folded onto. */
+const origins = new WeakMap<object, unknown>();
+
+function built<T extends object>(container: T, origin: unknown): T {
+  origins.set(container, origin);
+  return container;
+}
+
+function isPlain(value: unknown): value is Fields {
+  if (typeof value !== "object" || value === null) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function ownKeys(value: object): Key[] {
+  return Reflect.ownKeys(value).filter((key) =>
+    Object.prototype.propertyIsEnumerable.call(value, key),
+  );
+}
+
+/** The fields a fold interprets. Unsafe names are skipped before they are read. */
+function mentioned(record: object): Map<Key, unknown> {
+  const fields = new Map<Key, unknown>();
+  for (const key of ownKeys(record)) {
+    if (UNSAFE.has(key)) continue;
+    const value = (record as Fields)[key];
+    if (value !== undefined) fields.set(key, value);
+  }
+  return fields;
+}
+
+function define(record: Fields, key: Key, value: unknown): void {
+  Object.defineProperty(record, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
+export function createModel(options: MergeOptions): (base: unknown, delta: unknown) => unknown {
+  const keyBy = new Map(Object.entries(options.keyBy ?? {}));
+  const replace = new Set(options.replace ?? []);
+  const isDelete = (value: unknown) =>
+    value === DELETE || (options.wireDeletes === true && value === DELETE_TOKEN);
+
+  // A path is null below a symbol key, where no policy can apply. A literal
+  // `[]` data key yields `items.[]`, which never equals the item path `items[]`.
+  const childPath = (path: string | null, key: Key) =>
+    path === null || typeof key === "symbol" ? null : path === "" ? key : `${path}.${key}`;
+
+  function fold(slot: unknown, delta: unknown, path: string | null): unknown {
+    if (path !== null && replace.has(path)) return delta;
+    const idField = path === null ? undefined : keyBy.get(path);
+    if (idField !== undefined && Array.isArray(delta)) {
+      return reconcile(slot, delta, idField, `${path}[]`);
+    }
+    if (isPlain(delta)) return foldObject(slot, delta, path);
+    return delta;
+  }
+
+  function foldObject(slot: unknown, delta: object, path: string | null): unknown {
+    const target = isPlain(slot) ? slot : undefined;
+    const fields = mentioned(delta);
+    if (fields.size === 0) return target ?? built({}, slot);
+
+    const writes = new Map<Key, unknown>();
+    for (const [key, value] of fields) {
+      const present = target !== undefined && Object.hasOwn(target, key);
+      if (isDelete(value)) {
+        if (present) writes.set(key, ABSENT);
+        continue;
+      }
+      const folded = fold(present ? target[key] : ABSENT, value, childPath(path, key));
+      if (folded !== ABSENT) writes.set(key, folded);
+    }
+    if (writes.size === 0) return slot;
+
+    const result = Object.create(
+      target ? Object.getPrototypeOf(target) : Object.prototype,
+    ) as Fields;
+    for (const key of target ? ownKeys(target) : []) define(result, key, target?.[key]);
+    for (const [key, value] of writes) {
+      if (value === ABSENT) delete result[key];
+      else define(result, key, value);
+    }
+    return built(result, slot);
+  }
+
+  function identity(item: unknown, idField: string): Identity {
+    if (!isPlain(item)) throw new ModelError("keyed item is not a plain object");
+    const id = Object.hasOwn(item, idField) ? item[idField] : undefined;
+    const valid =
+      typeof id === "string" ||
+      (typeof id === "number" && Number.isFinite(id) && !Object.is(id, -0));
+    if (!valid) throw new ModelError("invalid identity");
+    if (isDelete(id)) throw new ModelError("the wire token is not an identity");
+    return id;
+  }
+
+  function isTombstone(item: Fields, idField: string): boolean {
+    const fields = mentioned(item);
+    if (!fields.has("$delete")) return false;
+    if (fields.get("$delete") !== true) throw new ModelError("$delete must be true");
+    for (const key of fields.keys()) {
+      if (key !== idField && key !== "$delete") throw new ModelError("tombstone carries a field");
+    }
+    return true;
+  }
+
+  function reconcile(slot: unknown, delta: unknown[], idField: string, itemPath: string) {
+    const patches = new Map<Identity, Fields>();
+    const tombstones = new Set<Identity>();
+    for (const item of delta) {
+      const id = identity(item, idField);
+      if (patches.has(id)) throw new ModelError("duplicate delta identity");
+      patches.set(id, item as Fields);
+      if (isTombstone(item as Fields, idField)) tombstones.add(id);
+    }
+
+    const items: unknown[] = Array.isArray(slot) ? slot : [];
+    const ids = items.map((item) => identity(item, idField));
+    if (items.some((item) => mentioned(item as object).has("$delete"))) {
+      throw new ModelError("base item mentions $delete");
+    }
+    if (new Set(ids).size !== ids.length) throw new ModelError("duplicate base identity");
+
+    if (delta.length === 0) return Array.isArray(slot) ? slot : built([], slot);
+    const survivors = items.flatMap((item, index) => {
+      const id = ids[index] as Identity;
+      if (!patches.has(id)) return [item];
+      return tombstones.has(id) ? [] : [fold(item, patches.get(id), itemPath)];
+    });
+    const inserts = [...patches]
+      .filter(([id]) => !ids.includes(id) && !tombstones.has(id))
+      .map(([, patch]) => fold(ABSENT, patch, itemPath));
+    // Tombstones alone over a missing list are missed operators, not data.
+    if (!Array.isArray(slot) && inserts.length === 0) return slot;
+    return built([...survivors, ...inserts], slot);
+  }
+
+  return (base, delta) => {
+    if (!isPlain(delta)) throw new ModelError("the delta is not a plain object");
+    return fold(base, delta, "");
+  };
+}
+
+/**
+ * The first way a library result differs from the model's, or undefined.
+ * Anything the model did not build must be the very same value. A built
+ * container must match by content, and must be the base slot itself whenever
+ * every child of a compatible slot is unchanged: that is the README's sharing
+ * contract, stated once instead of computed by the model.
+ */
+export function difference(actual: unknown, expected: unknown, path = "$"): string | undefined {
+  if (typeof expected !== "object" || expected === null || !origins.has(expected)) {
+    return Object.is(actual, expected)
+      ? undefined
+      : `${path}: expected ${describe(expected)}, received ${describe(actual)}`;
+  }
+  if (
+    typeof actual !== "object" ||
+    actual === null ||
+    Array.isArray(actual) !== Array.isArray(expected) ||
+    Object.getPrototypeOf(actual) !== Object.getPrototypeOf(expected)
+  ) {
+    return `${path}: expected ${describe(expected)}, received ${describe(actual)}`;
+  }
+  if (Array.isArray(actual) && actual.length !== (expected as unknown[]).length) {
+    return `${path}: expected length ${(expected as unknown[]).length}, received ${actual.length}`;
+  }
+  const keys = ownKeys(expected);
+  if (!sameKeys(actual, keys)) {
+    return `${path}: expected keys [${keys.map(String).join()}], received [${ownKeys(actual).map(String).join()}]`;
+  }
+  for (const key of keys) {
+    const step = Array.isArray(expected) ? `[${String(key)}]` : `.${String(key)}`;
+    const found = difference((actual as Fields)[key], (expected as Fields)[key], path + step);
+    if (found !== undefined) return found;
+  }
+
+  const origin = origins.get(expected);
+  const unchanged =
+    typeof origin === "object" &&
+    origin !== null &&
+    Array.isArray(origin) === Array.isArray(actual) &&
+    Object.getPrototypeOf(origin) === Object.getPrototypeOf(actual) &&
+    sameKeys(origin, keys) &&
+    keys.every((key) => Object.is((origin as Fields)[key], (actual as Fields)[key]));
+  if (unchanged && actual !== origin) {
+    return `${path}: nothing changed, so the base container must be returned by reference`;
+  }
+  return undefined;
+}
+
+/** Compares keys by identity, so two symbols with one description never match. */
+function sameKeys(value: object, keys: Key[]): boolean {
+  const own = ownKeys(value);
+  return own.length === keys.length && keys.every((key) => own.includes(key));
+}
+
+function describe(value: unknown): string {
+  if (Array.isArray(value)) return `an array of ${value.length}`;
+  if (typeof value === "object" && value !== null) {
+    const prototype: unknown = Object.getPrototypeOf(value);
+    if (prototype === null) return "a null-prototype record";
+    return prototype === Object.prototype ? "a record" : Object.prototype.toString.call(value);
+  }
+  if (typeof value === "symbol") return value.toString();
+  if (Object.is(value, -0)) return "-0";
+  return typeof value === "string" ? JSON.stringify(value) : String(value);
+}
