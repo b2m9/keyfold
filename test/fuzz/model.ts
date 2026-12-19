@@ -48,6 +48,13 @@ function mentioned(record: object): Map<Key, unknown> {
   return fields;
 }
 
+/** One field's interpreted value, read without touching any other field. */
+function mentionedField(record: object, key: string): unknown {
+  return Object.prototype.propertyIsEnumerable.call(record, key) && !UNSAFE.has(key)
+    ? (record as Fields)[key]
+    : undefined;
+}
+
 function define(record: Fields, key: Key, value: unknown): void {
   Object.defineProperty(record, key, {
     value,
@@ -63,10 +70,14 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
   const isDelete = (value: unknown) =>
     value === DELETE || (options.wireDeletes === true && value === DELETE_TOKEN);
 
-  // A path is null below a symbol key, where no policy can apply. A literal
-  // `[]` data key yields `items.[]`, which never equals the item path `items[]`.
+  // A path is null where no policy can apply: below a symbol key, and below a
+  // key spelling path syntax, which would otherwise alias a configured path.
   const childPath = (path: string | null, key: Key) =>
-    path === null || typeof key === "symbol" ? null : path === "" ? key : `${path}.${key}`;
+    path === null || typeof key === "symbol" || /[.[\]]/.test(key)
+      ? null
+      : path === ""
+        ? key
+        : `${path}.${key}`;
 
   function fold(slot: unknown, delta: unknown, path: string | null): unknown {
     if (path !== null && replace.has(path)) return delta;
@@ -108,7 +119,7 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
 
   function identity(item: unknown, idField: string): Identity {
     if (!isPlain(item)) throw new ModelError("keyed item is not a plain object");
-    const id = Object.hasOwn(item, idField) ? item[idField] : undefined;
+    const id = mentionedField(item, idField);
     const valid =
       typeof id === "string" ||
       (typeof id === "number" && Number.isFinite(id) && !Object.is(id, -0));
@@ -117,11 +128,12 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
     return id;
   }
 
+  // Payload fields are read only to judge a tombstone's purity.
   function isTombstone(item: Fields, idField: string): boolean {
-    const fields = mentioned(item);
-    if (!fields.has("$delete")) return false;
-    if (fields.get("$delete") !== true) throw new ModelError("$delete must be true");
-    for (const key of fields.keys()) {
+    const marker = mentionedField(item, "$delete");
+    if (marker === undefined) return false;
+    if (marker !== true) throw new ModelError("$delete must be true");
+    for (const key of mentioned(item).keys()) {
       if (key !== idField && key !== "$delete") throw new ModelError("tombstone carries a field");
     }
     return true;
@@ -137,9 +149,10 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
       if (isTombstone(item as Fields, idField)) tombstones.add(id);
     }
 
-    const items: unknown[] = Array.isArray(slot) ? slot : [];
+    // Every slot is an item, so a hole is an invalid one.
+    const items: unknown[] = Array.isArray(slot) ? Array.from(slot) : [];
     const ids = items.map((item) => identity(item, idField));
-    if (items.some((item) => mentioned(item as object).has("$delete"))) {
+    if (items.some((item) => mentionedField(item as object, "$delete") !== undefined)) {
       throw new ModelError("base item mentions $delete");
     }
     if (new Set(ids).size !== ids.length) throw new ModelError("duplicate base identity");
@@ -169,13 +182,15 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
  * Anything the model did not build must be the very same value. A built
  * container must match by content, and must be the base slot itself whenever
  * every child of a compatible slot is unchanged: that is the README's sharing
- * contract, stated once instead of computed by the model.
+ * contract, stated once instead of computed by the model. Like the README, it
+ * covers JSON-shaped trees: an array with extra properties or an Array
+ * subclass in the base is outside its domain, and no generator produces one.
  */
 export function difference(actual: unknown, expected: unknown, path = "$"): string | undefined {
   if (typeof expected !== "object" || expected === null || !origins.has(expected)) {
-    return Object.is(actual, expected)
-      ? undefined
-      : `${path}: expected ${describe(expected)}, received ${describe(actual)}`;
+    if (Object.is(actual, expected)) return undefined;
+    const same = typeof actual === "object" && actual !== null ? " by reference" : "";
+    return `${path}: expected ${describe(expected)}${same}, received ${describe(actual)}`;
   }
   if (
     typeof actual !== "object" ||

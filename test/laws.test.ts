@@ -123,8 +123,13 @@ function restate(value: unknown, path: string | null, options: MergeOptions, pic
     for (const key of Reflect.ownKeys(record)) {
       if (UNSAFE.has(key) || !Object.prototype.propertyIsEnumerable.call(record, key)) continue;
       if (!pick() || (options.wireDeletes === true && record[key] === DELETE_TOKEN)) continue;
+      // No policy applies below a symbol key or a key that spells path syntax.
       const child =
-        at === null || typeof key === "symbol" ? null : at === "" ? key : `${at}.${key}`;
+        at === null || typeof key === "symbol" || /[.[\]]/.test(key)
+          ? null
+          : at === ""
+            ? key
+            : `${at}.${key}`;
       restated[key] = visit(record[key], child);
     }
     return restated;

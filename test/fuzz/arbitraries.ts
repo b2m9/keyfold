@@ -5,7 +5,7 @@ type Fields = Record<PropertyKey, unknown>;
 
 function integerFromEnv(name: string): number | undefined {
   const raw = process.env[name];
-  if (raw === undefined || raw === "") return undefined;
+  if (raw === undefined) return undefined;
   const value = Number(raw);
   if (!/^-?\d+$/.test(raw) || !Number.isSafeInteger(value)) {
     throw new Error(`${name} must be an integer, received ${JSON.stringify(raw)}`);
@@ -164,9 +164,10 @@ function identity(withToken: boolean): fc.Arbitrary<unknown> {
 }
 
 /**
- * Copies a generated record, so freezing a case never reaches a value
+ * Copies a generated record, so the decorations never land on a value
  * fast-check reuses while shrinking, then adds what its records lack: an own
- * symbol key and own fields with unsafe names.
+ * symbol key and own fields with unsafe names. Freezing still reaches shared
+ * descendants, such as the fixed atomic values, which nothing writes to.
  */
 function extend(
   records: fc.Arbitrary<Fields>,
@@ -238,7 +239,8 @@ const baseValue = fc.letrec<{ value: unknown; record: Fields }>((tie) => ({
 })).value;
 
 /**
- * A root record over the positions `{ a, b, items, blob, "[]" }`, where items
+ * A root record over the positions `{ a, b, items, blob, "[]" }`, plus a
+ * literal key spelling a configured path, where items
  * are `{ id, a, label, parts, opaque }` and parts are `{ sku, a, b }`. Every
  * position sometimes holds a generic value instead. Given a policy, the state
  * is valid for it: keyed lists are well formed and keyed paths hold no other
@@ -294,6 +296,7 @@ function stateFor(validFor?: Policy): fc.Arbitrary<Fields> {
       ),
       blob: baseValue,
       "[]": baseValue,
+      "items[].opaque": baseValue,
     },
     { requiredKeys: [] },
   );
@@ -447,8 +450,9 @@ function deltaFor(memory: boolean, policy?: Policy): fc.Arbitrary<unknown> {
     interprets.itemList,
     interprets.items,
   );
-  // A literal `[]` key below items is data on an ordinary object path, so no
-  // item policy applies to it or to its fields.
+  // Keys that spell path syntax are data, so no policy applies below them,
+  // whether one is a literal `[]` below items or spells a configured path.
+  const dataParts = keyedPatches("sku", { a: data, b: data }, false, false);
   const literal = record(
     {
       "[]": record(
@@ -456,7 +460,7 @@ function deltaFor(memory: boolean, policy?: Policy): fc.Arbitrary<unknown> {
           id,
           a: field,
           label: field,
-          parts: fc.oneof(keyedPatches("sku", { a: data, b: data }, false, false), field),
+          parts: fc.oneof(dataParts, field),
           opaque: field,
         },
         [],
@@ -476,6 +480,9 @@ function deltaFor(memory: boolean, policy?: Policy): fc.Arbitrary<unknown> {
       ),
       blob: slot(interprets.blob),
       "[]": field,
+      "items[]": field,
+      "items[].parts": fc.oneof(dataParts, field),
+      "items[].opaque": field,
     },
     [],
     field,
