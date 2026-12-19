@@ -1,169 +1,33 @@
 import fc from "fast-check";
 import { describe, expect, test } from "vite-plus/test";
-import { createMerger, DELETE, DELETE_TOKEN, KeyfoldMergeError, type Delta } from "../src/index.js";
+import {
+  createMerger,
+  DELETE_TOKEN,
+  KeyfoldMergeError,
+  type Delta,
+  type MergeOptions,
+} from "../src/index.js";
+import { fuzz, jsonDelta, mergeOptions, policy, state, validState } from "./fuzz/arbitraries.js";
+import { childPath, isPlain, mentioned } from "./fuzz/model.js";
 
-interface Component {
-  sku: string;
-  value?: number;
-}
+// Every generated case draws its own policy, so these laws hold across item
+// swaps, wire deletes and wrong-shaped bases, not one fixed configuration.
+// Exact results are checked against the reference model in test/fuzz.
+type Tree = Record<PropertyKey, unknown>;
 
-interface Item {
-  id: string;
-  label?: string;
-  tags?: string[];
-  components?: Component[];
-}
-
-interface Shape {
-  title?: string;
-  meta: { version?: number; note?: string };
-  profile?: { nickname?: string };
-  tags?: string[];
-  items: Item[];
-}
-
-const options = {
-  keyBy: { items: "id", "items[].components": "sku" },
-  replace: ["meta"],
-} as const;
-const merge = createMerger<Shape>(options);
-const mergeWire = createMerger<Shape>({ ...options, wireDeletes: true });
-const identity = fc.string({ minLength: 1, maxLength: 12 });
-
-const component = fc.record({ sku: identity, value: fc.integer() }, { requiredKeys: ["sku"] });
-const item = fc.record(
-  {
-    id: identity,
-    label: fc.string(),
-    tags: fc.array(fc.string()),
-    components: fc.uniqueArray(component, { selector: (value) => value.sku }),
-  },
-  { requiredKeys: ["id"] },
-);
-const baseArbitrary: fc.Arbitrary<Shape> = fc.record(
-  {
-    title: fc.string(),
-    meta: fc.record({ version: fc.integer(), note: fc.string() }, { requiredKeys: [] }),
-    profile: fc.record({ nickname: fc.string() }, { requiredKeys: [] }),
-    tags: fc.array(fc.string()),
-    items: fc.uniqueArray(item, { selector: (value) => value.id }),
-  },
-  { requiredKeys: ["meta", "items"] },
-);
-
-const componentPatch = fc.oneof(
-  component,
-  fc.record({ sku: identity, $delete: fc.constant(true as const) }),
-);
-const itemPatch = fc.oneof(
-  fc.record(
-    {
-      id: identity,
-      label: fc.string(),
-      tags: fc.array(fc.string()),
-      components: fc.uniqueArray(componentPatch, { selector: (value) => value.sku }),
-    },
-    { requiredKeys: ["id"] },
-  ),
-  fc.record({ id: identity, $delete: fc.constant(true as const) }),
-);
-const deltaArbitrary = fc.record(
-  {
-    title: fc.oneof(fc.string(), fc.constant(DELETE)),
-    meta: fc.record({ version: fc.integer(), note: fc.string() }, { requiredKeys: [] }),
-    // Optional in the base and able to generate '{}', so every law below sees
-    // an empty container materialize over an absent field.
-    profile: fc.record({ nickname: fc.string() }, { requiredKeys: [] }),
-    tags: fc.array(fc.string()),
-    items: fc.uniqueArray(itemPatch, { selector: (value) => value.id }),
-  },
-  { requiredKeys: [] },
-) as fc.Arbitrary<Delta<Shape>>;
-
-const invalidIdentity = fc.oneof(
-  fc.constant(null),
-  fc.constant(undefined),
-  fc.boolean(),
-  fc.constant(Number.NaN),
-  fc.constant(-0),
-  fc.constant(Infinity),
-  fc.constant(-Infinity),
-  fc.constant({}),
-);
-const invalidDeltaArbitrary = fc.oneof(
-  identity.map((id) => ({ items: [{ id }, { id }] })),
-  invalidIdentity.map((id) => ({ items: [{ id }] })),
-  invalidIdentity.map((id) => ({ items: [{ id, $delete: true }] })),
-  fc.tuple(identity, identity).map(([id, sku]) => ({
-    items: [
-      {
-        id,
-        components: [
-          { sku, value: 1 },
-          { sku, value: 2 },
-        ],
-      },
-    ],
-  })),
-  // The top level is not a field, so nothing but a plain object is a delta.
-  fc
-    .anything({
-      withBigInt: true,
-      withBoxedValues: true,
-      withDate: true,
-      withMap: true,
-      withSet: true,
-      withTypedArray: true,
-    })
-    .filter(
-      (value) =>
-        typeof value !== "object" ||
-        value === null ||
-        Object.getPrototypeOf(value) !== Object.prototype,
-    ),
-) as fc.Arbitrary<Delta<Shape>>;
-
-function containsOperator(value: unknown): boolean {
-  if (value === DELETE) return true;
-  if (Array.isArray(value)) return value.some(containsOperator);
-  if (typeof value === "object" && value !== null) {
-    return Object.entries(value).some(
-      ([key, child]) => key === "$delete" || containsOperator(child),
-    );
-  }
-  return false;
-}
-
-describe("algebraic laws", () => {
-  test("is value-idempotent", () => {
-    fc.assert(
-      fc.property(baseArbitrary, deltaArbitrary, (base, delta) => {
-        const once = merge(base, delta);
-        expect(merge(once, delta)).toEqual(once);
-      }),
-      { numRuns: 200 },
-    );
-  });
-
-  test("re-applying the same delta returns the same reference", () => {
-    // Stronger than value-idempotence: the second application writes only
-    // values that are already there, so nothing is copied and the previous
-    // result comes back by reference. This applies the same delta object
-    // twice; the law below marks where a separately parsed copy stops.
-    fc.assert(
-      fc.property(baseArbitrary, deltaArbitrary, (base, delta) => {
-        const once = merge(base, delta);
-        expect(merge(once, delta)).toBe(once);
-      }),
-      { numRuns: 200 },
-    );
-  });
-
+describe("laws", () => {
   test("a re-decoded frame keeps the reference only for Object.is-equal replacements", () => {
     // Pins the documented limit rather than a desirable behavior. Merged
     // values are judged by value, so re-decoding them costs nothing. A
     // replacement is unchanged only under Object.is, which ordinary JSON
     // parsing satisfies for primitives and never for objects or arrays.
+    interface Shape {
+      title?: string;
+      meta: { version?: number };
+      tags?: string[];
+      items: Array<{ id: string }>;
+    }
+    const merge = createMerger<Shape>({ keyBy: { items: "id" }, replace: ["meta"] });
     const base: Shape = { meta: {}, items: [] };
     const reapply = (frame: string) => {
       const parse = () => JSON.parse(frame) as Delta<Shape>;
@@ -190,110 +54,73 @@ describe("algebraic laws", () => {
     expect(mergePrimitive(primitive, parsePrimitive())).toBe(primitive);
   });
 
-  test("is deterministic", () => {
-    fc.assert(
-      fc.property(baseArbitrary, deltaArbitrary, (base, delta) => {
-        expect(merge(base, delta)).toEqual(merge(base, delta));
-      }),
-      { numRuns: 200 },
-    );
-  });
-
-  test("never mutates the base", () => {
-    fc.assert(
-      fc.property(baseArbitrary, deltaArbitrary, (base, delta) => {
-        const snapshot = structuredClone(base);
-        merge(base, delta);
-        expect(base).toEqual(snapshot);
-      }),
-      { numRuns: 200 },
-    );
-  });
-
-  test("returns base by reference for an empty object delta", () => {
-    fc.assert(
-      fc.property(baseArbitrary, (base) => {
-        expect(merge(base, {})).toBe(base);
-      }),
-    );
-  });
-
-  test("does not leak operators from interpreted positions", () => {
-    fc.assert(
-      fc.property(baseArbitrary, deltaArbitrary, (base, delta) => {
-        expect(containsOperator(merge(base, delta))).toBe(false);
-      }),
-      { numRuns: 200 },
-    );
-  });
-
-  test("throws for generated invalid deltas without mutating base", () => {
-    fc.assert(
-      fc.property(baseArbitrary, invalidDeltaArbitrary, (base, delta) => {
-        const snapshot = structuredClone(base);
-        expect(() => merge(base, delta)).toThrow(KeyfoldMergeError);
-        expect(() => mergeWire(base, delta)).toThrow(KeyfoldMergeError);
-        expect(base).toEqual(snapshot);
-      }),
-      { numRuns: 200 },
-    );
-  });
-});
-
-describe("wire safety", () => {
-  const wireString = fc.oneof(fc.string(), fc.constant(DELETE_TOKEN));
-  const wireDelta = fc
-    .record(
-      {
-        title: wireString,
-        meta: fc.record({ version: fc.integer(), note: wireString }, { requiredKeys: [] }),
-        tags: fc.array(wireString),
-        items: fc.uniqueArray(itemPatch, { selector: (value) => value.id }),
-      },
-      { requiredKeys: [] },
-    )
-    .map((value) => JSON.parse(JSON.stringify(value)) as Delta<Shape>);
-
-  test("no JSON-only delta can produce an in-memory operator", () => {
-    fc.assert(
-      fc.property(baseArbitrary, wireDelta, (base, delta) => {
-        expect(containsOperator(mergeWire(base, delta))).toBe(false);
-      }),
-      { numRuns: 200 },
-    );
-  });
-
   test("a delta and its JSON form agree", () => {
     // Serializing erases the fields a delta leaves unmentioned, so a container
     // of nothing but those fields arrives as an empty one. Emptiness is judged
     // by the fields the fold interprets precisely so the two cannot diverge.
-    const unmentioned = <T>(arbitrary: fc.Arbitrary<T>) =>
-      fc.oneof(arbitrary, fc.constant(undefined));
-    const jsonSafeDelta = fc.record({
-      title: unmentioned(fc.string()),
-      profile: unmentioned(fc.record({ nickname: unmentioned(fc.string()) })),
-      // Patches carry an absent or undefined marker and tombstones carry an
-      // undefined field, so keyed items are held to the same rule.
-      items: unmentioned(
-        fc.uniqueArray(
-          fc.oneof(
-            fc.record(
-              { id: identity, label: unmentioned(fc.string()), $delete: fc.constant(undefined) },
-              { requiredKeys: ["id"] },
-            ),
-            fc.record({ id: identity, $delete: fc.constant(true), label: fc.constant(undefined) }),
-          ),
-          { selector: (value) => value.id },
-        ),
-      ),
-    }) as fc.Arbitrary<Delta<Shape>>;
-
+    const cases = policy.chain((drawn) => fc.tuple(fc.constant(drawn), state, jsonDelta(drawn)));
     fc.assert(
-      fc.property(baseArbitrary, jsonSafeDelta, (base, delta) => {
-        const wire = JSON.parse(JSON.stringify(delta)) as Delta<Shape>;
-        expect(mergeWire(base, wire)).toEqual(mergeWire(base, delta));
+      fc.property(cases, ([drawn, base, delta]) => {
+        const merge = createMerger<Tree>(mergeOptions(drawn));
+        const decoded = JSON.parse(JSON.stringify(delta)) as Delta<Tree>;
+        let expected: Tree;
+        try {
+          expected = merge(base, delta as Delta<Tree>);
+        } catch (error) {
+          expect(error).toBeInstanceOf(KeyfoldMergeError);
+          expect(() => merge(base, decoded)).toThrow(KeyfoldMergeError);
+          return;
+        }
+        expect(merge(base, decoded)).toStrictEqual(expected);
       }),
-      { numRuns: 200 },
+      fuzz,
+    );
+  });
+
+  test("restating any projection of a state returns it by reference", () => {
+    const cases = policy.chain((drawn) =>
+      fc.tuple(fc.constant(drawn), validState(drawn), fc.infiniteStream(fc.boolean())),
+    );
+    fc.assert(
+      fc.property(cases, ([drawn, base, coins]) => {
+        const options = mergeOptions(drawn);
+        const pick = () => coins.next().value === true;
+        const delta = restate(base, options, pick) as Delta<Tree>;
+        expect(createMerger<Tree>(options)(base, delta)).toBe(base);
+      }),
+      fuzz,
     );
   });
 });
+
+/**
+ * A delta that restates a random subset of the fields and keyed items of a
+ * state that is valid for `options`. Keyed items keep their identity, values
+ * that replace are restated by reference, and the wire token is skipped
+ * under `wireDeletes`, where restating it would delete the field.
+ */
+function restate(state: Tree, options: MergeOptions, pick: () => boolean): unknown {
+  const replace = new Set(options.replace);
+  const visit = (current: unknown, at: string | null): unknown => {
+    if (at !== null && replace.has(at)) return current;
+    const idField = at === null ? undefined : options.keyBy?.[at];
+    if (idField !== undefined && Array.isArray(current)) {
+      const itemPath = `${at}[]`;
+      return current
+        .filter(pick)
+        .map((item: Tree) =>
+          replace.has(itemPath) ? item : { ...fields(item, itemPath), [idField]: item[idField] },
+        );
+    }
+    return isPlain(current) ? fields(current, at) : current;
+  };
+  const fields = (record: object, at: string | null) => {
+    const restated: Tree = {};
+    for (const [key, value] of mentioned(record)) {
+      if (!pick() || (options.wireDeletes === true && value === DELETE_TOKEN)) continue;
+      restated[key] = visit(value, childPath(at, key));
+    }
+    return restated;
+  };
+  return visit(state, "");
+}
