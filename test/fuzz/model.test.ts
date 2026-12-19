@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { expect, test } from "vite-plus/test";
 import { createMerger, KeyfoldMergeError, type Delta } from "../../src/index.js";
 import { armedRun, deepFreeze, fuzz, fuzzCase, mergeOptions } from "./arbitraries.js";
-import { createModel, difference, ModelError } from "./model.js";
+import { createModel, difference, isPlain, ModelError } from "./model.js";
 
 type Tree = Record<PropertyKey, unknown>;
 type Outcome = { ok: true; value: unknown } | { ok: false; error: unknown };
@@ -14,11 +14,6 @@ function outcome(fold: () => unknown): Outcome {
     return { ok: false, error };
   }
 }
-
-const isRecord = (value: unknown) =>
-  typeof value === "object" &&
-  value !== null &&
-  [Object.prototype, null].includes(Object.getPrototypeOf(value) as object | null);
 
 test("folds like the model over a sequence of deltas", () => {
   fc.assert(
@@ -32,7 +27,7 @@ test("folds like the model over a sequence of deltas", () => {
 
       for (const step of steps) {
         const delta = deepFreeze(
-          step.json && isRecord(step.delta)
+          step.json && isPlain(step.delta)
             ? (JSON.parse(JSON.stringify(step.delta)) as unknown)
             : step.delta,
         ) as Delta<Tree>;

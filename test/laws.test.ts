@@ -8,6 +8,7 @@ import {
   type MergeOptions,
 } from "../src/index.js";
 import { fuzz, jsonDelta, mergeOptions, policy, state, validState } from "./fuzz/arbitraries.js";
+import { childPath, isPlain, mentioned } from "./fuzz/model.js";
 
 // Every generated case draws its own policy, so these laws hold across item
 // swaps, wire deletes and wrong-shaped bases, not one fixed configuration.
@@ -84,7 +85,7 @@ describe("laws", () => {
       fc.property(cases, ([drawn, base, coins]) => {
         const options = mergeOptions(drawn);
         const pick = () => coins.next().value === true;
-        const delta = restate(base, "", options, pick) as Delta<Tree>;
+        const delta = restate(base, options, pick) as Delta<Tree>;
         expect(createMerger<Tree>(options)(base, delta)).toBe(base);
       }),
       fuzz,
@@ -92,15 +93,13 @@ describe("laws", () => {
   });
 });
 
-const UNSAFE = new Set<PropertyKey>(["__proto__", "constructor", "prototype"]);
-
 /**
  * A delta that restates a random subset of the fields and keyed items of a
  * state that is valid for `options`. Keyed items keep their identity, values
  * that replace are restated by reference, and the wire token is skipped
  * under `wireDeletes`, where restating it would delete the field.
  */
-function restate(value: unknown, path: string | null, options: MergeOptions, pick: () => boolean) {
+function restate(state: Tree, options: MergeOptions, pick: () => boolean): unknown {
   const replace = new Set(options.replace);
   const visit = (current: unknown, at: string | null): unknown => {
     if (at !== null && replace.has(at)) return current;
@@ -113,26 +112,15 @@ function restate(value: unknown, path: string | null, options: MergeOptions, pic
           replace.has(itemPath) ? item : { ...fields(item, itemPath), [idField]: item[idField] },
         );
     }
-    if (typeof current !== "object" || current === null) return current;
-    const prototype: unknown = Object.getPrototypeOf(current);
-    if (prototype !== Object.prototype && prototype !== null) return current;
-    return fields(current as Tree, at);
+    return isPlain(current) ? fields(current, at) : current;
   };
-  const fields = (record: Tree, at: string | null) => {
+  const fields = (record: object, at: string | null) => {
     const restated: Tree = {};
-    for (const key of Reflect.ownKeys(record)) {
-      if (UNSAFE.has(key) || !Object.prototype.propertyIsEnumerable.call(record, key)) continue;
-      if (!pick() || (options.wireDeletes === true && record[key] === DELETE_TOKEN)) continue;
-      // No policy applies below a symbol key or a key that spells path syntax.
-      const child =
-        at === null || typeof key === "symbol" || /[.[\]]/.test(key)
-          ? null
-          : at === ""
-            ? key
-            : `${at}.${key}`;
-      restated[key] = visit(record[key], child);
+    for (const [key, value] of mentioned(record)) {
+      if (!pick() || (options.wireDeletes === true && value === DELETE_TOKEN)) continue;
+      restated[key] = visit(value, childPath(at, key));
     }
     return restated;
   };
-  return visit(value, path);
+  return visit(state, "");
 }

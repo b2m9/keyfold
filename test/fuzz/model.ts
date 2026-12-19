@@ -25,7 +25,7 @@ function built<T extends object>(container: T, origin: unknown): T {
   return container;
 }
 
-function isPlain(value: unknown): value is Fields {
+export function isPlain(value: unknown): value is Fields {
   if (typeof value !== "object" || value === null) return false;
   const prototype: unknown = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
@@ -38,7 +38,7 @@ function ownKeys(value: object): Key[] {
 }
 
 /** The fields a fold interprets. Unsafe names are skipped before they are read. */
-function mentioned(record: object): Map<Key, unknown> {
+export function mentioned(record: object): Map<Key, unknown> {
   const fields = new Map<Key, unknown>();
   for (const key of ownKeys(record)) {
     if (UNSAFE.has(key)) continue;
@@ -55,6 +55,16 @@ function mentionedField(record: object, key: string): unknown {
     : undefined;
 }
 
+/**
+ * The policy path of a field. It is null where no policy can apply: below a
+ * symbol key, and below a key spelling path syntax, which would otherwise
+ * alias a configured path.
+ */
+export function childPath(path: string | null, key: Key): string | null {
+  if (path === null || typeof key === "symbol" || /[.[\]]/.test(key)) return null;
+  return path === "" ? key : `${path}.${key}`;
+}
+
 function define(record: Fields, key: Key, value: unknown): void {
   Object.defineProperty(record, key, {
     value,
@@ -69,15 +79,6 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
   const replace = new Set(options.replace ?? []);
   const isDelete = (value: unknown) =>
     value === DELETE || (options.wireDeletes === true && value === DELETE_TOKEN);
-
-  // A path is null where no policy can apply: below a symbol key, and below a
-  // key spelling path syntax, which would otherwise alias a configured path.
-  const childPath = (path: string | null, key: Key) =>
-    path === null || typeof key === "symbol" || /[.[\]]/.test(key)
-      ? null
-      : path === ""
-        ? key
-        : `${path}.${key}`;
 
   function fold(slot: unknown, delta: unknown, path: string | null): unknown {
     if (path !== null && replace.has(path)) return delta;
@@ -109,7 +110,7 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
     const result = Object.create(
       target ? Object.getPrototypeOf(target) : Object.prototype,
     ) as Fields;
-    for (const key of target ? ownKeys(target) : []) define(result, key, target?.[key]);
+    if (target) for (const key of ownKeys(target)) define(result, key, target[key]);
     for (const [key, value] of writes) {
       if (value === ABSENT) delete result[key];
       else define(result, key, value);

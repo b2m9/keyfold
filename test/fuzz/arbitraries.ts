@@ -41,17 +41,14 @@ export interface Policy {
 }
 
 export const policy: fc.Arbitrary<Policy> = fc
-  .record(
-    {
-      itemsKeyed: fc.boolean(),
-      partsKeyed: fc.boolean(),
-      itemSwap: fc.boolean(),
-      opaqueReplaced: fc.boolean(),
-      blobReplaced: fc.boolean(),
-      wireDeletes: fc.boolean(),
-    },
-    { noNullPrototype: true },
-  )
+  .record({
+    itemsKeyed: fc.boolean(),
+    partsKeyed: fc.boolean(),
+    itemSwap: fc.boolean(),
+    opaqueReplaced: fc.boolean(),
+    blobReplaced: fc.boolean(),
+    wireDeletes: fc.boolean(),
+  })
   .map((toggles) => {
     // Policies below a swapped item are unreachable, so they are dropped
     // rather than generated: config validation has its own tests.
