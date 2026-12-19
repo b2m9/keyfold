@@ -1,0 +1,259 @@
+# Benchmarks
+
+How keyfold compares with its alternatives and with its own earlier builds,
+how that is measured, and how to reproduce it. The suite lives in `bench/`, a
+private workspace package that is not published to npm.
+
+Read ratios between rows, not absolute numbers: they move with the machine,
+the load and the Node version. Every table below is labelled with the commit,
+Node version, `NODE_ENV`, machine, load average and date it was measured on,
+so a later change leaves it dated rather than wrong.
+
+## Method
+
+- **Clock.** Timing uses main-thread CPU time (`process.threadCpuUsage`), not
+  wall time. On a loaded host wall time mostly measures scheduling; CPU time
+  measures the work and excludes parallel GC helper threads. This needs Node
+  22.19 or newer; the tables were measured on Node 24.24.0, which runs the
+  TypeScript sources directly.
+- **Production builds.** The bench sets `NODE_ENV=production` before any
+  contender loads, so Mutative loads its production build and Immer skips its
+  development checks. `size.ts` bundles with the same setting.
+- **Batching.** A timed call runs a workload's batch of independent passes
+  from the same base. One W3 pass takes a few microseconds against a clock read
+  of under a microsecond, so W3 batches 64 passes per call; the other workloads
+  batch one. Throughput is passes per CPU second.
+- **Verification.** Before timing, every contender runs every step outside
+  the timed region. Each result must deep-equal the reference trajectory, and
+  each step's input must still deep-equal its expected value; the first
+  mismatch throws with the contender, workload and frame number.
+- **Fresh state.** Deltas are deep-frozen, and each contender gets its own
+  freshly built base, so one contender cannot change what the next one sees.
+
+### Contenders
+
+Each contender gets the same change in its own wire format, derived outside
+the timed region.
+
+| contender            | what is timed                                                                                                                     | wire format                                                |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| keyfold              | `merge(state, delta)`                                                                                                             | keyfold delta                                              |
+| spread reducer       | a hand-written recursive spread with filter/map/append by id (`bench/reducer.ts`); no equality checks                             | keyfold delta                                              |
+| Immer / Mutative     | `produce` / `create` with a generic mutable recipe: index the draft list by id, `Object.assign`, `splice`, `push`; default config | keyfold delta                                              |
+| Immer `applyPatches` | apply a minimal index-addressed patch                                                                                             | JSON Patch; the producer must know the client's list order |
+| `replaceEqualDeep`   | diff the previous state against the full next snapshot                                                                            | full snapshot, already parsed                              |
+| lodash.merge         | `merge(structuredClone(state), sparse index-addressed delta)`                                                                     | cannot express inserts or removals by identity (n/a)       |
+| json-merge-patch     | `apply(structuredClone(state), patch)` (it mutates its target)                                                                    | RFC 7396; a keyed list travels whole                       |
+| fast-json-patch      | `applyPatch(state, ops, false, false)` (it deep-clones internally)                                                                | JSON Patch as above                                        |
+
+### Workloads
+
+- **W1** a 10,000-item keyed list (four containers per item); update one
+  field of one item.
+- **W2** the same list: 50 updates, 10 removals and 10 inserts in one delta.
+- **W3** a config tree with 6-way fan-out over 4 levels (1,296 leaf records);
+  change 3 leaves.
+- **W4** a delta that restates current values on the 10,000-item list.
+- **W5** 1,000 frames into a dashboard of 200 widgets and about 30 alerts: 60%
+  widget updates (a third of them replace a 20-point series), 20% heartbeats
+  that change nothing, 10% alert inserts and 10% alert removals. One op is the
+  whole stream.
+
+### What the checks mean
+
+- **Matched the reference at every step**: each result deep-equals what the
+  hand-written reducer produces for the same steps.
+- **Input values unchanged**: each step's input still deep-equals its expected
+  value afterwards. This is a value check, not a claim that nothing was
+  mutated: Immer freezes the trees it returns, including subtrees shared with
+  the base it was given, and timed calls reuse one base, so later samples see
+  a partly frozen base.
+- **Untouched containers that kept their reference**: a container is
+  untouched when it deep-equals its counterpart in the previous state,
+  matching keyed items by identity and everything else by property name. The
+  cell is the share of untouched containers that kept their reference, summed
+  over all frames, which is what lets `React.memo`, selectors and
+  `useSyncExternalStore` skip work. Any loss also shows its counts, since
+  rounding can hide one. `root r/n` counts how many of the n frames whose
+  value did not change returned the previous state itself.
+
+## Reproduce
+
+Run from the repository root. Each script builds keyfold first, and the bench
+imports the built `dist`, which is what users get.
+
+```sh
+vp install
+vp run @b2m9/keyfold-bench#bench                # contender tables
+vp run @b2m9/keyfold-bench#bench keyfold immer  # only contenders with these name prefixes
+vp run @b2m9/keyfold-bench#size                 # bundle sizes
+```
+
+`--time <ms>` sets the CPU time per task (default 500). Pass arguments after
+the task name without a `--` separator.
+
+### Comparing two keyfold builds
+
+`compare.ts` times this checkout's build against another built keyfold entry.
+tinybench times tasks one after another, so each round times only the pair, in
+a fresh Bench, alternating which goes first. It reports the median
+candidate/baseline CPU time per op over the rounds (default 6) with the range.
+**A workload regresses when its median ratio is above 1.10.** When the range
+straddles 1.10, rerun with a longer `--time`, and report noise that does not
+resolve.
+
+Build the baseline in its own worktree so the current checkout does not move:
+
+```sh
+DIR=$(mktemp -d)/keyfold-base
+(git worktree add --detach "$DIR" origin/main && cd "$DIR" && vp install --frozen-lockfile && vp run build)
+vp run @b2m9/keyfold-bench#compare --baseline "$DIR/dist/index.mjs"
+git worktree remove --force "$DIR"
+```
+
+Use an absolute path for `--baseline`, since the script runs in `bench/`.
+
+## Results
+
+### Throughput
+
+_171a21a, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 15.6, 2026-12-19_
+
+Ops per CPU second, higher is better; a W5 op is all 1,000 frames. `±` is the
+relative margin of error of the mean.
+
+| contender                          | W1 update 1 of 10k | W2 +10 −10 ~50 of 10k | W3 deep config, 3 leaves | W4 no-op (restated values) | W5 1000-frame stream |
+| ---------------------------------- | -----------------: | --------------------: | -----------------------: | -------------------------: | -------------------: |
+| keyfold                            |        1,472 ±2.8% |           1,290 ±1.9% |            392,462 ±0.2% |                1,506 ±1.9% |            135 ±0.6% |
+| spread reducer (hand-written)      |        1,859 ±2.3% |           1,475 ±1.7% |            496,614 ±0.3% |                1,839 ±1.9% |            217 ±1.5% |
+| immer produce (recipe)             |          357 ±6.7% |            44.8 ±4.0% |            143,551 ±0.6% |                  529 ±1.2% |           41.3 ±0.6% |
+| immer applyPatches                 |        6,664 ±2.5% |            49.3 ±2.1% |            193,474 ±0.3% |              330,109 ±0.3% |            337 ±0.4% |
+| mutative create (recipe)           |          557 ±2.1% |             197 ±2.8% |            245,330 ±0.3% |                  570 ±1.8% |           47.4 ±0.3% |
+| replaceEqualDeep (snapshot)        |          222 ±0.4% |             228 ±1.0% |              3,134 ±0.5% |                  220 ±0.3% |           7.11 ±0.1% |
+| lodash.merge + structuredClone     |          117 ±1.9% |                   n/a |              1,985 ±0.2% |                  118 ±1.9% |                  n/a |
+| json-merge-patch + structuredClone |          119 ±1.1% |             120 ±1.1% |              1,995 ±0.2% |                  121 ±0.8% |           3.30 ±0.9% |
+| fast-json-patch applyPatch         |          152 ±1.5% |             149 ±1.9% |              2,619 ±1.7% |                  153 ±0.9% |           8.37 ±0.4% |
+
+### Structural sharing
+
+_171a21a, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 15.6, 2026-12-19_
+
+| contender                          | W1 update 1 of 10k | W2 +10 −10 ~50 of 10k | W3 deep config, 3 leaves |       W4 no-op (restated values) |                  W5 1000-frame stream |
+| ---------------------------------- | -----------------: | --------------------: | -----------------------: | -------------------------------: | ------------------------------------: |
+| keyfold                            |             100.0% |                100.0% |                   100.0% |                 100.0%, root 1/1 |                  100.0%, root 226/226 |
+| spread reducer (hand-written)      |             100.0% |                100.0% |                   100.0% | 100.0% (40,003/40,007), root 0/1 |   99.9% (637,280/637,734), root 0/226 |
+| immer produce (recipe)             |             100.0% |                100.0% |                   100.0% |                 100.0%, root 1/1 |                  100.0%, root 226/226 |
+| immer applyPatches                 |             100.0% |                100.0% |                   100.0% |                 100.0%, root 1/1 |                  100.0%, root 226/226 |
+| mutative create (recipe)           |             100.0% |                100.0% |                   100.0% |                 100.0%, root 1/1 |                  100.0%, root 226/226 |
+| replaceEqualDeep (snapshot)        |             100.0% |      0.1% (32/39,915) |                   100.0% |                 100.0%, root 1/1 | 99.8% (636,340/637,734), root 226/226 |
+| lodash.merge + structuredClone     |    0.0% (0/40,004) |        cannot express |           0.0% (0/2,838) |        0.0% (0/40,007), root 0/1 |                        cannot express |
+| json-merge-patch + structuredClone |    0.0% (0/40,004) |       0.0% (0/39,915) |           0.0% (0/2,838) |        0.0% (0/40,007), root 0/1 |          0.0% (0/637,734), root 0/226 |
+| fast-json-patch applyPatch         |    0.0% (0/40,004) |       0.0% (0/39,915) |           0.0% (0/2,838) |        0.0% (0/40,007), root 0/1 |          0.0% (0/637,734), root 0/226 |
+
+All contenders matched the reference at every step and left their input values
+unchanged.
+
+### Bundle size
+
+_171a21a, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, 2026-12-19_
+
+Minified, and minified plus gzip level 9, of each contender's tree-shaken
+entry point, bundled for the browser by Rolldown (`size.ts`). keyfold is
+bundled from its shipped `dist`.
+
+| entry point                             |       min |   min+gz |
+| --------------------------------------- | --------: | -------: |
+| keyfold createMerger                    |  5.95 KiB | 2.32 KiB |
+| spread reducer (hand-written)           |  0.45 KiB | 0.29 KiB |
+| immer produce                           | 10.50 KiB | 4.12 KiB |
+| immer applyPatches + enablePatches      | 13.83 KiB | 5.23 KiB |
+| mutative create                         | 24.14 KiB | 8.33 KiB |
+| replaceEqualDeep (@tanstack/query-core) |  0.89 KiB | 0.49 KiB |
+| lodash.merge                            | 10.15 KiB | 3.87 KiB |
+| json-merge-patch apply                  |  1.10 KiB | 0.58 KiB |
+| fast-json-patch applyPatch              | 10.93 KiB | 3.86 KiB |
+
+### Revisions
+
+The copy fast path in `copyPlainObject` against v0.2.0 (the v1.0 acceptance
+line, W3 at least 3×) and against `origin/main` before it, which isolates the
+change itself: v0.2.0 also differs by later reconcile fixes. The control
+compares a build with a copy of itself, which bounds method noise.
+
+Against v0.2.0:
+
+_171a21a, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 10.9, 2026-12-19; baseline /tmp/kf-base-v0.2.0/dist/index.mjs; 6 rounds of 500 ms_
+
+| workload                   | median ratio |       range | speed-up | verdict                                                   |
+| -------------------------- | -----------: | ----------: | -------: | --------------------------------------------------------- |
+| W1 update 1 of 10k         |        1.070 | 1.049–1.075 |    0.93× | ok                                                        |
+| W2 +10 −10 ~50 of 10k      |        1.021 | 0.991–1.028 |    0.98× | ok                                                        |
+| W3 deep config, 3 leaves   |        0.257 | 0.252–0.262 |    3.89× | ok                                                        |
+| W4 no-op (restated values) |        1.072 | 1.032–1.116 |    0.93× | ok; range straddles the limit: rerun with a longer --time |
+| W5 1000-frame stream       |        0.906 | 0.893–0.913 |    1.10× | ok                                                        |
+
+Against `origin/main` (`b912fa2`):
+
+_171a21a, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 10.0, 2026-12-19; baseline /tmp/kf-base-origin-main/dist/index.mjs; 6 rounds of 500 ms_
+
+| workload                   | median ratio |       range | speed-up | verdict |
+| -------------------------- | -----------: | ----------: | -------: | ------- |
+| W1 update 1 of 10k         |        1.005 | 0.981–1.030 |    1.00× | ok      |
+| W2 +10 −10 ~50 of 10k      |        0.951 | 0.945–0.955 |    1.05× | ok      |
+| W3 deep config, 3 leaves   |        0.253 | 0.249–0.258 |    3.96× | ok      |
+| W4 no-op (restated values) |        1.005 | 0.987–1.019 |    1.00× | ok      |
+| W5 1000-frame stream       |        0.858 | 0.851–0.866 |    1.17× | ok      |
+
+Control, the same build against a copy of itself:
+
+_171a21a, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 18.4, 2026-12-19; baseline /tmp/kf-self/dist/index.mjs; 6 rounds of 500 ms_
+
+| workload                   | median ratio |       range | speed-up | verdict |
+| -------------------------- | -----------: | ----------: | -------: | ------- |
+| W1 update 1 of 10k         |        0.997 | 0.956–1.004 |    1.00× | ok      |
+| W2 +10 −10 ~50 of 10k      |        1.006 | 0.998–1.014 |    0.99× | ok      |
+| W3 deep config, 3 leaves   |        0.993 | 0.976–1.005 |    1.01× | ok      |
+| W4 no-op (restated values) |        1.010 | 0.998–1.038 |    0.99× | ok      |
+| W5 1000-frame stream       |        1.003 | 0.996–1.023 |    1.00× | ok      |
+
+The W1 and W4 cost against v0.2.0 does not come from the copy: against
+`origin/main` both are at 1.005. It predates this change.
+
+## Wins
+
+- **Keyed lists against the draft libraries.** On the 10,000-item list
+  keyfold is 4.1× Immer and 2.6× Mutative for one update (W1), and 29× Immer
+  and 6.5× Mutative for the churn delta (W2). An idiomatic recipe drafts
+  every element it indexes, and `splice` on a draft is expensive.
+- **Deep objects against the other sharing appliers.** On W3 keyfold is 2.7×
+  Immer, 1.6× Mutative and 2.0× Immer `applyPatches`.
+- **Sharing.** keyfold, Immer and Mutative keep every untouched reference and
+  return the previous state on all 226 frames of W5 that change nothing. The
+  hand-written reducer returns it on none, so every heartbeat re-renders the
+  whole tree, and `replaceEqualDeep` matches by index, so ten removals shift
+  the list and cost 99.9% of the item references in W2.
+- **Expressiveness.** lodash cannot insert or remove by identity at all,
+  merge patch has to ship the whole 10,000-item list, and JSON Patch needs the
+  producer to know the client's indices.
+- **Size.** About half of Immer and a quarter of Mutative.
+
+## Losses
+
+- **The hand-written reducer is faster on every workload.** It is 1.27×
+  keyfold on deep config (W3), 1.6× on the stream (W5) and 1.1–1.3× on the
+  list workloads. It checks nothing and shares nothing on no-op frames, but
+  it is the speed to beat.
+- **The stream trails index-addressed patches.** Immer `applyPatches` is 2.5×
+  keyfold on W5. Reconciliation scans and validates every base item on every
+  frame, even when the frame touches one widget.
+- **A no-op still costs O(list).** W4 returns `base`, but only after
+  validating all 10,000 base items: 1,506 ops/s against 330,109 for
+  `applyPatches` with a patch that restates the same values. A no-op must not
+  hide corrupt identities, and this is the price of identity addressing over
+  index addressing.
+- **Index-addressed patches win single updates.** `applyPatches` is 4.5×
+  keyfold on W1 when the producer knows the client's order, and loses 26× on
+  W2's removals.
+- **keyfold is not the smallest.** The hand-written reducer (0.29 KiB),
+  `replaceEqualDeep` (0.49 KiB) and json-merge-patch (0.58 KiB) are a fraction
+  of keyfold's 2.32 KiB.

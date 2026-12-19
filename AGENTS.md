@@ -12,6 +12,9 @@ ESM-only, Node >=22. The project uses Vite+ (`vp`) with pnpm. Run
 `vp test run` while iterating and `vp run check` before handing off; the full
 check verifies formatting, lints, type-checks, tests, builds, and validates the
 published package and types.
+`bench/` is a private, unpublished workspace package. Run
+`vp run @b2m9/keyfold-bench#compare --baseline <main build>` for changes that
+may affect performance; the method is in `docs/benchmarks.md`.
 
 ## Constraints to preserve
 

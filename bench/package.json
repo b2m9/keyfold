@@ -1,0 +1,21 @@
+{
+  "name": "@b2m9/keyfold-bench",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bench": "vp run @b2m9/keyfold#build && node run.ts",
+    "compare": "vp run @b2m9/keyfold#build && node compare.ts",
+    "size": "vp run @b2m9/keyfold#build && node size.ts"
+  },
+  "devDependencies": {
+    "@b2m9/keyfold": "workspace:*",
+    "@tanstack/query-core": "^5.108.7",
+    "fast-json-patch": "^3.1.3",
+    "immer": "^11.2.14",
+    "json-merge-patch": "^1.0.2",
+    "lodash.merge": "^4.6.2",
+    "mutative": "^2.0.2",
+    "tinybench": "^6.2.5",
+    "vite": "catalog:"
+  }
+}

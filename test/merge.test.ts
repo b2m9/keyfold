@@ -276,12 +276,33 @@ describe("plain-object safety", () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 
-  test("preserves an unsafe own base key as inert data", () => {
-    const base = JSON.parse('{"__proto__":{"x":1},"kept":1}') as Record<string, unknown>;
-    const next = merge(base, { kept: 2 });
+  test.each([
+    ["Object.prototype", Object.prototype],
+    ["null", null],
+  ])("copies a changed record key for key with prototype %s", (_, prototype) => {
+    // An own '__proto__' key is data, and copying it must neither drop it nor
+    // turn it into the copy's prototype.
+    const unsafe = { x: 1 };
+    const tag = Symbol("tag");
+    const tagged = { y: 2 };
+    const base = Object.create(prototype) as Record<PropertyKey, unknown>;
+    base.name = "Ada";
+    Object.defineProperty(base, "__proto__", {
+      configurable: true,
+      enumerable: true,
+      value: unsafe,
+      writable: true,
+    });
+    base["7"] = "seven";
+    base[tag] = tagged;
 
-    expect(Object.hasOwn(next, "__proto__")).toBe(true);
-    expect(Object.getPrototypeOf(next)).toBe(Object.prototype);
+    const next = merge(base, { name: "Grace" });
+
+    expect(Object.getPrototypeOf(next)).toBe(prototype);
+    expect(Reflect.ownKeys(next)).toEqual(Reflect.ownKeys(base));
+    expect(Object.getOwnPropertyDescriptor(next, "__proto__")?.value).toBe(unsafe);
+    expect((next as Record<PropertyKey, unknown>)[tag]).toBe(tagged);
+    expect(next.name).toBe("Grace");
   });
 
   test("materializes a container of only unsafe keys as a safe empty object", () => {
@@ -315,15 +336,6 @@ describe("plain-object safety", () => {
 
     expect(merge({}, { value: hostile } as Delta<Record<string, unknown>>)).toEqual({ value: {} });
     expect(reads).toBe(0);
-  });
-
-  test("preserves the prototype of a null-prototype plain object", () => {
-    const base = Object.assign(Object.create(null) as Record<string, unknown>, { kept: 1 });
-    const next = merge(base, { kept: 2 });
-
-    expect(Object.getPrototypeOf(next)).toBeNull();
-    expect("toString" in next).toBe(false);
-    expect(next.kept).toBe(2);
   });
 
   test("does not treat inherited properties as base data", () => {
