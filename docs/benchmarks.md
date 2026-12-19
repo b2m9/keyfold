@@ -117,7 +117,7 @@ Use an absolute path for `--baseline`, since the script runs in `bench/`.
 
 ### Throughput
 
-_171a21a, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 15.6, 2026-12-19_
+_1a94245, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 15.6, 2026-12-19_
 
 Ops per CPU second, higher is better; a W5 op is all 1,000 frames. `±` is the
 relative margin of error of the mean.
@@ -136,7 +136,7 @@ relative margin of error of the mean.
 
 ### Structural sharing
 
-_171a21a, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 15.6, 2026-12-19_
+_1a94245, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 15.6, 2026-12-19_
 
 | contender                          | W1 update 1 of 10k | W2 +10 −10 ~50 of 10k | W3 deep config, 3 leaves |       W4 no-op (restated values) |                  W5 1000-frame stream |
 | ---------------------------------- | -----------------: | --------------------: | -----------------------: | -------------------------------: | ------------------------------------: |
@@ -155,7 +155,7 @@ unchanged.
 
 ### Bundle size
 
-_171a21a, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, 2026-12-19_
+_1a94245, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, 2026-12-19_
 
 Minified, and minified plus gzip level 9, of each contender's tree-shaken
 entry point, bundled for the browser by Rolldown (`size.ts`). keyfold is
@@ -182,7 +182,7 @@ compares a build with a copy of itself, which bounds method noise.
 
 Against v0.2.0:
 
-_171a21a, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 10.9, 2026-12-19; baseline /tmp/kf-base-v0.2.0/dist/index.mjs; 6 rounds of 500 ms_
+_1a94245, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 10.9, 2026-12-19; baseline v0.2.0 (`3eb6a6f`); 6 rounds of 500 ms_
 
 | workload                   | median ratio |       range | speed-up | verdict                                                   |
 | -------------------------- | -----------: | ----------: | -------: | --------------------------------------------------------- |
@@ -194,7 +194,7 @@ _171a21a, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 10.9, 2026-12-1
 
 Against `origin/main` (`b912fa2`):
 
-_171a21a, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 10.0, 2026-12-19; baseline /tmp/kf-base-origin-main/dist/index.mjs; 6 rounds of 500 ms_
+_1a94245, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 10.0, 2026-12-19; baseline `origin/main` (`b912fa2`); 6 rounds of 500 ms_
 
 | workload                   | median ratio |       range | speed-up | verdict |
 | -------------------------- | -----------: | ----------: | -------: | ------- |
@@ -206,7 +206,7 @@ _171a21a, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 10.0, 2026-12-1
 
 Control, the same build against a copy of itself:
 
-_171a21a, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 18.4, 2026-12-19; baseline /tmp/kf-self/dist/index.mjs; 6 rounds of 500 ms_
+_1a94245, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 18.4, 2026-12-19; baseline a copy of the same build; 6 rounds of 500 ms_
 
 | workload                   | median ratio |       range | speed-up | verdict |
 | -------------------------- | -----------: | ----------: | -------: | ------- |
@@ -229,9 +229,11 @@ The W1 and W4 cost against v0.2.0 does not come from the copy: against
   Immer, 1.6× Mutative and 2.0× Immer `applyPatches`.
 - **Sharing.** keyfold, Immer and Mutative keep every untouched reference and
   return the previous state on all 226 frames of W5 that change nothing. The
-  hand-written reducer returns it on none, so every heartbeat re-renders the
-  whole tree, and `replaceEqualDeep` matches by index, so ten removals shift
-  the list and cost 99.9% of the item references in W2.
+  hand-written reducer keeps 99.9% of untouched containers but misses every
+  root bailout: it returns a new root on all 226 heartbeats and on W4, so
+  whatever compares the root sees a change. `replaceEqualDeep` matches by
+  index, so ten removals shift the list and cost 99.9% of the item references
+  in W2.
 - **Expressiveness.** lodash cannot insert or remove by identity at all,
   merge patch has to ship the whole 10,000-item list, and JSON Patch needs the
   producer to know the client's indices.
@@ -241,11 +243,12 @@ The W1 and W4 cost against v0.2.0 does not come from the copy: against
 
 - **The hand-written reducer is faster on every workload.** It is 1.27×
   keyfold on deep config (W3), 1.6× on the stream (W5) and 1.1–1.3× on the
-  list workloads. It checks nothing and shares nothing on no-op frames, but
-  it is the speed to beat.
+  list workloads. It checks nothing and never returns the previous state on
+  a no-op, but it is the speed to beat.
 - **The stream trails index-addressed patches.** Immer `applyPatches` is 2.5×
-  keyfold on W5. Reconciliation scans and validates every base item on every
-  frame, even when the frame touches one widget.
+  keyfold on W5. On each of the 774 frames that name a keyed list,
+  reconciliation scans and validates every base item of that list, even when
+  the frame touches one widget.
 - **A no-op still costs O(list).** W4 returns `base`, but only after
   validating all 10,000 base items: 1,506 ops/s against 330,109 for
   `applyPatches` with a patch that restates the same values. A no-op must not
