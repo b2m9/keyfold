@@ -175,9 +175,9 @@ bundled from its shipped `dist`.
 
 ### Revisions
 
-The copy fast path in `copyPlainObject` against v0.2.0 (the v1.0 acceptance
-line, W3 at least 3×) and against `origin/main` before it, which isolates the
-change itself: v0.2.0 also differs by later reconcile fixes. The control
+The copy fast path in `copyPlainObject` against v0.2.0, the release it must
+beat by at least 3× on W3, and against `origin/main` before it, which isolates
+the change itself: v0.2.0 also differs by later reconcile fixes. The control
 compares a build with a copy of itself, which bounds method noise.
 
 Against v0.2.0:
