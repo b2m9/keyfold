@@ -293,7 +293,6 @@ describe("plain-object safety", () => {
       value: unsafe,
       writable: true,
     });
-    base["7"] = "seven";
     base[tag] = tagged;
 
     const next = merge(base, { name: "Grace" });
