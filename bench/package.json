@@ -17,5 +17,8 @@
     "mutative": "^2.0.2",
     "tinybench": "^6.2.5",
     "vite": "catalog:"
+  },
+  "engines": {
+    "node": ">=22.19"
   }
 }

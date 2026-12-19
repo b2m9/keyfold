@@ -79,7 +79,7 @@ function indexPatch(prev: Obj, delta: Obj, keyBy: KeyBy, path: (string | number)
       removals.sort((a, b) => b - a).forEach((i) => ops.push({ op: "remove", path: [...p, i] }));
       ops.push(...adds);
     } else if (isPlain(v) && isPlain(prev[k])) ops.push(...indexPatch(prev[k], v, keyBy, p));
-    else ops.push({ op: k in prev ? "replace" : "add", path: p, value: v });
+    else ops.push({ op: Object.hasOwn(prev, k) ? "replace" : "add", path: p, value: v });
   }
   return ops;
 }

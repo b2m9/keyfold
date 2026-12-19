@@ -58,11 +58,16 @@ export async function timeOps(
   const bench = new Bench({ time, warmupTime: 100, iterations: 10, now: cpuNow });
   for (const [name, step] of tasks) {
     const base = w.base();
+    const pass = () => {
+      let state = base;
+      for (let i = 0; i < w.steps.length; i++) state = step(state, i);
+    };
+    // Immer freezes the base it was given on its first pass. One untimed pass
+    // settles that, so every sample sees the same input, as an app does whose
+    // state Immer already produced.
+    pass();
     bench.add(name, () => {
-      for (let b = 0; b < w.batch; b++) {
-        let state = base;
-        for (let i = 0; i < w.steps.length; i++) state = step(state, i);
-      }
+      for (let b = 0; b < w.batch; b++) pass();
     });
   }
   await bench.run();

@@ -40,14 +40,14 @@ const deepFreeze = <T>(value: T): T => {
 
 const LIST_SIZE = 10_000;
 
-function item(i: number | string, rand: () => number): Obj {
+function item(i: number, rand: () => number): Obj {
   return {
     id: `sku-${i}`,
     name: `Item ${i}`,
     price: Math.round(rand() * 10_000) / 100,
     quantity: Math.floor(rand() * 20),
     tags: ["catalog", rand() > 0.5 ? "sale" : "regular"],
-    meta: { createdAt: "2026-01-01T00:00:00Z", owner: { id: `u${Number(i) % 50}`, name: "Owner" } },
+    meta: { createdAt: "2026-01-01T00:00:00Z", owner: { id: `u${i % 50}`, name: "Owner" } },
   };
 }
 
@@ -82,7 +82,7 @@ const churn: Workload = {
       items: [
         ...Array.from({ length: 50 }, (_, k) => ({ id: `sku-${k * 199 + 1}`, quantity: 99 })),
         ...Array.from({ length: 10 }, (_, k) => ({ id: `sku-${k * 997 + 7}`, $delete: true })),
-        ...Array.from({ length: 10 }, (_, k) => item(`new-${k}`, rng(100 + k))),
+        ...Array.from({ length: 10 }, (_, k) => item(LIST_SIZE + k, rng(100 + k))),
       ],
     },
   ]),

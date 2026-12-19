@@ -75,8 +75,8 @@ const table = (columns: string[][]) =>
 
 console.log(`_${environment()}_
 
-Every contender matched the reference result at every step and left its
-input values unchanged.
+Every contender that can express a workload matched the reference result at
+every step and left its input values unchanged.
 
 ## Throughput (ops/s, higher is better; a W5 op is all 1,000 frames)
 

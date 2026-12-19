@@ -6,8 +6,9 @@ private workspace package that is not published to npm.
 
 Read ratios between rows, not absolute numbers: they move with the machine,
 the load and the Node version. Every table below is labelled with the commit,
-Node version, `NODE_ENV`, machine, load average and date it was measured on,
-so a later change leaves it dated rather than wrong.
+Node version, `NODE_ENV`, machine and date it was measured on, and every timed
+table also with the load average, so a later change leaves it dated rather
+than wrong.
 
 ## Method
 
@@ -29,6 +30,10 @@ so a later change leaves it dated rather than wrong.
   mismatch throws with the contender, workload and frame number.
 - **Fresh state.** Deltas are deep-frozen, and each contender gets its own
   freshly built base, so one contender cannot change what the next one sees.
+- **Steady state.** Every timed call reuses the contender's base, after one
+  untimed pass. Immer freezes the base it was given on its first pass, so that
+  pass settles it and every sample sees the same input, as it does in an app
+  whose state Immer produced.
 
 ### Contenders
 
@@ -66,8 +71,7 @@ the timed region.
 - **Input values unchanged**: each step's input still deep-equals its expected
   value afterwards. This is a value check, not a claim that nothing was
   mutated: Immer freezes the trees it returns, including subtrees shared with
-  the base it was given, and timed calls reuse one base, so later samples see
-  a partly frozen base.
+  the base it was given.
 - **Untouched containers that kept their reference**: a container is
   untouched when it deep-equals its counterpart in the previous state,
   matching keyed items by identity and everything else by property name. The
@@ -150,8 +154,8 @@ _1a94245, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 15.6, 2026-12-1
 | json-merge-patch + structuredClone |    0.0% (0/40,004) |       0.0% (0/39,915) |           0.0% (0/2,838) |        0.0% (0/40,007), root 0/1 |          0.0% (0/637,734), root 0/226 |
 | fast-json-patch applyPatch         |    0.0% (0/40,004) |       0.0% (0/39,915) |           0.0% (0/2,838) |        0.0% (0/40,007), root 0/1 |          0.0% (0/637,734), root 0/226 |
 
-All contenders matched the reference at every step and left their input values
-unchanged.
+Every contender that can express a workload matched the reference at every
+step and left its input values unchanged.
 
 ### Bundle size
 
