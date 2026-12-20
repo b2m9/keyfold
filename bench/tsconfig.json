@@ -1,0 +1,8 @@
+{
+  "extends": "../tsconfig.test.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "paths": { "@b2m9/keyfold": ["../src/index.ts"] }
+  },
+  "include": ["."]
+}

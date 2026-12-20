@@ -1,6 +1,10 @@
 /** Keys a recursive merge must never follow. */
 export const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
+export function isUnsafeKey(key: PropertyKey): boolean {
+  return typeof key === "string" && UNSAFE_KEYS.has(key);
+}
+
 /**
  * True for records that are safe to recurse into. Class instances and
  * built-ins are opaque values: replacing them is both safer and less
@@ -22,19 +26,24 @@ export function enumerableOwnKeys(source: object): PropertyKey[] {
   );
 }
 
+/**
+ * The value a field contributes at any position the fold interprets, or
+ * undefined when it is unmentioned. A field holding undefined is unmentioned,
+ * just as JSON drops it, so that spreading partials never clobbers.
+ */
+export function mentionedValue(record: object, key: PropertyKey): unknown {
+  // Unsafe keys are rejected before the read: a key the fold refuses to
+  // follow must not be followed to classify the delta either.
+  if (isUnsafeKey(key)) return undefined;
+  return Object.hasOwn(record, key) ? (record as Record<PropertyKey, unknown>)[key] : undefined;
+}
+
 /** Shallow-copy a plain record without changing its prototype. */
 export function copyPlainObject(source: Record<string, unknown>): Record<string, unknown> {
-  const target = Object.create(Object.getPrototypeOf(source)) as Record<string, unknown>;
-  const sourceByKey = source as Record<PropertyKey, unknown>;
-
-  for (const key of enumerableOwnKeys(source)) {
-    Object.defineProperty(target, key, {
-      configurable: true,
-      enumerable: true,
-      value: sourceByKey[key],
-      writable: true,
-    });
-  }
-
-  return target;
+  // Both forms create own data properties, so an own '__proto__' key stays
+  // inert data: spread defines them by construction, and assign's writes find
+  // no inherited setter on a null-prototype target.
+  return Object.getPrototypeOf(source) === null
+    ? Object.assign(Object.create(null) as Record<string, unknown>, source)
+    : { ...source };
 }

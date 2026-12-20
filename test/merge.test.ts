@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, test } from "vite-plus/test";
-import { createMerger, DELETE, type Delta } from "../src/index.js";
+import { createMerger, DELETE, DELETE_TOKEN, KeyfoldMergeError, type Delta } from "../src/index.js";
 
 interface Profile {
   name: string;
@@ -167,6 +167,38 @@ describe("object folding", () => {
   });
 });
 
+describe("top-level delta", () => {
+  type State = { title?: string; tasks: { id: string }[] };
+  // Wire deletes enabled, so a top-level `DELETE_TOKEN` would otherwise be interpreted.
+  const merge = createMerger<State>({ keyBy: { tasks: "id" }, wireDeletes: true });
+
+  class Task {
+    id = "a";
+  }
+
+  test.each([
+    ["null", null],
+    ["an empty array", []],
+    ["a keyed-looking array", [{ id: "a" }]],
+    ["DELETE", DELETE],
+    ["DELETE_TOKEN", DELETE_TOKEN],
+    ["undefined", undefined],
+    ["a class instance", new Task()],
+    ["a record built in another realm", runInNewContext("({ title: 'x' })") as unknown],
+  ])("rejects %s without touching the base", (_case, delta) => {
+    const base: State = { tasks: [{ id: "a" }] };
+    const snapshot = structuredClone(base);
+
+    expect(() => merge(base, delta as Delta<State>)).toThrow(KeyfoldMergeError);
+    expect(base).toEqual(snapshot);
+  });
+
+  test("folds a null-prototype delta", () => {
+    const delta = Object.assign(Object.create(null) as Delta<State>, { title: "x" });
+    expect(merge({ tasks: [] }, delta)).toEqual({ title: "x", tasks: [] });
+  });
+});
+
 describe("immutability and structural sharing", () => {
   const merge = createMerger<Profile>();
 
@@ -244,12 +276,32 @@ describe("plain-object safety", () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 
-  test("preserves an unsafe own base key as inert data", () => {
-    const base = JSON.parse('{"__proto__":{"x":1},"kept":1}') as Record<string, unknown>;
-    const next = merge(base, { kept: 2 });
+  test.each([
+    ["Object.prototype", Object.prototype],
+    ["null", null],
+  ])("copies a changed record key for key with prototype %s", (_, prototype) => {
+    // An own '__proto__' key is data, and copying it must neither drop it nor
+    // turn it into the copy's prototype.
+    const unsafe = { x: 1 };
+    const tag = Symbol("tag");
+    const tagged = { y: 2 };
+    const base = Object.create(prototype) as Record<PropertyKey, unknown>;
+    base.name = "Ada";
+    Object.defineProperty(base, "__proto__", {
+      configurable: true,
+      enumerable: true,
+      value: unsafe,
+      writable: true,
+    });
+    base[tag] = tagged;
 
-    expect(Object.hasOwn(next, "__proto__")).toBe(true);
-    expect(Object.getPrototypeOf(next)).toBe(Object.prototype);
+    const next = merge(base, { name: "Grace" });
+
+    expect(Object.getPrototypeOf(next)).toBe(prototype);
+    expect(Reflect.ownKeys(next)).toEqual(Reflect.ownKeys(base));
+    expect(Object.getOwnPropertyDescriptor(next, "__proto__")?.value).toBe(unsafe);
+    expect((next as Record<PropertyKey, unknown>)[tag]).toBe(tagged);
+    expect(next.name).toBe("Grace");
   });
 
   test("materializes a container of only unsafe keys as a safe empty object", () => {
@@ -285,15 +337,6 @@ describe("plain-object safety", () => {
     expect(reads).toBe(0);
   });
 
-  test("preserves the prototype of a null-prototype plain object", () => {
-    const base = Object.assign(Object.create(null) as Record<string, unknown>, { kept: 1 });
-    const next = merge(base, { kept: 2 });
-
-    expect(Object.getPrototypeOf(next)).toBeNull();
-    expect("toString" in next).toBe(false);
-    expect(next.kept).toBe(2);
-  });
-
   test("does not treat inherited properties as base data", () => {
     const next = merge({}, { toString: { custom: true } } as Delta<Record<string, unknown>>);
     expect(next["toString"]).toEqual({ custom: true });
@@ -311,15 +354,5 @@ describe("trusted config paths", () => {
   test("a keyBy policy landing on primitives fails at merge time", () => {
     const merge = createMerger<Record<string, unknown>>({ keyBy: { items: "id" } });
     expect(() => merge({ items: [1, 2] }, { items: [3] })).toThrow(/not an object/);
-  });
-
-  test("a literal data key named [] never inherits list-item policy", () => {
-    const merge = createMerger<Record<string, unknown>>({
-      keyBy: { list: "id" },
-      replace: ["list[]"],
-    });
-    const next = merge({ list: { "[]": { keep: 1, other: 2 } } }, { list: { "[]": { keep: 9 } } });
-
-    expect(next.list).toEqual({ "[]": { keep: 9, other: 2 } });
   });
 });

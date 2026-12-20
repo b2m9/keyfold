@@ -13,9 +13,8 @@ jobs:
   check:
     strategy:
       matrix:
-        # The engines floor and the newest LTS. The floor from package.json.
-        # Versions between the two are bracketed, so they are not tested.
-        node-version: [22, 26]
+        # Every LTS line from the engines floor in package.json up.
+        node-version: [22, 24, 26]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

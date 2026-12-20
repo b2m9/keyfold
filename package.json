@@ -1,6 +1,6 @@
 {
   "name": "@b2m9/keyfold",
-  "version": "0.2.0",
+  "version": "0.5.0",
   "description": "Fold partial deltas into plain state trees with identity-keyed list reconciliation.",
   "keywords": [
     "delta",
@@ -47,8 +47,8 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.4",
     "@types/node": "^22.20.1",
-    "fast-check": "^4.8.0",
-    "publint": "^0.3.21",
+    "fast-check": "^4.11.0",
+    "publint": "^0.3.25",
     "typescript": "^7.0.2",
     "vite": "catalog:",
     "vite-plus": "catalog:"

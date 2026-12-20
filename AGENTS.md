@@ -1,10 +1,13 @@
 # @b2m9/keyfold — agent guide
 
 `@b2m9/keyfold` immutably folds partial deltas into plain state trees, with
-identity-keyed list reconciliation. The public contract and limits are in
-`README.md`; the type contract is in `src/types.ts`; the executable laws are in
-`test/laws.test.ts`. Read those first. This file records the constraints the
-compiler cannot enforce and how changes are made here.
+identity-keyed list reconciliation, and derives the delta between two states.
+The public contract and limits are in `README.md`; the type contract is in
+`src/types.ts`; the executable invariants are in `test/invariants.test.ts`,
+next to the executable reference model in `test/fuzz/model.ts`, which the fuzz
+suite compares with the library on every generated delta sequence. Read those first.
+This file records the constraints the compiler cannot enforce and how changes
+are made here.
 
 ## Toolchain
 
@@ -12,6 +15,12 @@ ESM-only, Node >=22. The project uses Vite+ (`vp`) with pnpm. Run
 `vp test run` while iterating and `vp run check` before handing off; the full
 check verifies formatting, lints, type-checks, tests, builds, and validates the
 published package and types.
+The fuzz properties run `FUZZ_RUNS` cases each (2000 by default); a campaign is
+`FUZZ_RUNS=1000000 vp test run --testTimeout=0`, and a reported failure replays
+with the same `FUZZ_RUNS` plus `FUZZ_SEED=<seed>`.
+`bench/` is a private, unpublished workspace package. Run
+`vp run @b2m9/keyfold-bench#compare --baseline <main build>` for changes that
+may affect performance; the method is in `docs/benchmarks.md`.
 
 ## Constraints to preserve
 
@@ -25,33 +34,58 @@ published package and types.
   reference-idempotent only when every replacement value is unchanged under
   `Object.is`; ordinary JSON parsing allocates fresh object and array
   replacements. Do not promise more than that.
+- **The top-level delta is a plain object.** It is not a field, so anything
+  else, operators included, throws `KeyfoldMergeError` before any work and
+  never replaces the state.
 - **Replacement is a boundary.** Unkeyed arrays, non-plain objects, and paths
   configured with `replace` swap wholesale. Do not traverse, clone, sanitize,
   or interpret operators inside them.
-- **Keyed lists have stable order.** Match string and non-`NaN` number
-  identities without coercion, retain surviving base order, and append new
-  items in delta order. Missing or duplicate identities throw.
-- **Deletes remain explicit and scoped.** `undefined` means unmentioned,
-  `DELETE` removes an optional field, `DELETE_TOKEN` is interpreted only at
-  object-field positions when `wireDeletes` is enabled, and `$delete` is only a
-  keyed-item tombstone. Operators outside interpreted positions are data.
+- **Keyed lists have stable order.** Match string and finite-number
+  identities without coercion. `-0`, `NaN`, infinities, and other
+  non-string, non-number identities throw `KeyfoldMergeError`, since matching,
+  the scalar write, and JSON must agree on every identity. A patch list keeps
+  surviving base order and appends inserts in delta order; `{ $all }` declares
+  membership and order, removes by omission, and is the only plain object
+  allowed at a keyed path. Only the complete form indexes the base; a patch
+  list keeps its single base scan. Missing and duplicate identities throw, and
+  so does a bare identity the base lacks.
+- **Deletes remain explicit and scoped.** `undefined` means unmentioned at
+  every interpreted position, keyed items and tombstones included, `DELETE`
+  removes an optional field, `DELETE_TOKEN` is interpreted only at object-field
+  positions when `wireDeletes` is enabled, and `$delete` is only a patch-list
+  tombstone; on a direct `$all` entry it throws, since omission is the delete.
+  At a keyed path, `DELETE` and the token remove the list field like any
+  other.
+  Operators outside interpreted positions are data.
 - **Policies compile once.** Reject malformed, contradictory, or unreachable
   path policy when the merger is created. A keyed-list item edge is entered
   only through reconciliation.
 - **An empty container is data; a missed operator is not.** An empty object or
-  keyed list ensures its field exists, at every position. An operator that
+  keyed list ensures its field exists, at every position; at a keyed path only
+  `{ $all }` is a plain object, so `{}` throws there. An operator that
   finds nothing to do collapses to the base reference and never conjures a
-  container. Emptiness counts the fields the fold interprets, so a JSON-safe
-  delta means the same thing in memory as it does after a round trip.
+  container. `{ $all: [] }` is data: it always leaves an empty list.
+  Emptiness counts the fields the fold interprets, so a JSON-safe delta means
+  the same thing in memory as it does after a round trip.
 - **Unsafe keys are never followed.** Recursive object folds ignore
   `__proto__`, `constructor`, and `prototype` from deltas, including when
   deciding whether a container is empty. Never read one to reach that decision.
-- **Never recursively traverse an unmentioned subtree.** Do not add a
-  full-state traversal. Cost still scales with the containers touched: a
-  recursively merged plain object whose result changes is shallow-copied
-  across its own enumerable fields, and keyed reconciliation indexes every
-  delta item, scans every base item, and builds a candidate list. Both are
-  deliberate; neither may grow into a state walk.
+- **Never recursively traverse an unmentioned subtree,** or, in the differ, a
+  subtree both states share by reference. Do not add a full-state traversal.
+  Cost still scales with the containers touched: a recursively merged plain
+  object whose result changes is shallow-copied across its own enumerable
+  fields, and keyed reconciliation indexes every delta item, scans every base
+  item, and builds a candidate list; the complete form also indexes the base.
+  Both are deliberate; neither may grow into a state walk.
+- **The differ inverts the fold.** For representable states,
+  `merge(base, diff(base, next))` holds `next`'s data and keeps `base`'s
+  reference wherever the data did not change. The differ reads only where
+  references differ. It compares replacements by data, its one deliberate
+  opening of a boundary, and still never interprets operators inside one. A
+  patch list only updates and appends; any lost identity or move uses
+  `{ $all }`. It emits only `DELETE`, and throws `KeyfoldDiffError` only for a
+  changed value it cannot encode. A semantic change to the fold updates the
+  differ and the round-trip guarantee with it.
 
 ## Design principles
 
@@ -66,8 +100,11 @@ or RFC 7396 implementation.
 - Keep runtime behavior and `Delta<T>` honest about their different limits;
   do not claim static guarantees for path strings, keyed-array policy, parsed
   wire data, or complete inserted items.
-- Preserve focused regression tests at semantic boundaries, and extend the law
-  tests when a change affects a library-wide invariant.
+- Preserve focused regression tests at semantic boundaries, and extend the
+  invariant tests when a change affects a guarantee that holds across the
+  library.
+- A semantic change updates the reference model and its generators with the
+  code.
 
 ## Comments
 

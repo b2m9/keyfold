@@ -1,0 +1,290 @@
+import { describe, expect, test } from "vite-plus/test";
+import {
+  createDiffer,
+  createMerger,
+  DELETE,
+  DELETE_TOKEN,
+  KeyfoldDiffError,
+  KeyfoldMergeError,
+  type MergeOptions,
+} from "../src/index.js";
+import { deepFreeze } from "./fuzz/arbitraries.js";
+
+interface Row {
+  id: number;
+  title: string;
+  note?: string;
+}
+
+interface Board {
+  title: string;
+  subtitle?: string;
+  meta: { owner: string; version: number };
+  settings: { theme: string };
+  rows: Row[];
+  tags: string[];
+  blob: { raw: number[] };
+}
+
+type Tree = Record<PropertyKey, unknown>;
+
+const options = { keyBy: { rows: "id" }, replace: ["blob"] } satisfies MergeOptions;
+const wire = { ...options, wireDeletes: true } satisfies MergeOptions;
+const swap = {
+  keyBy: { rows: "id" },
+  replace: ["rows[]"],
+  wireDeletes: true,
+} satisfies MergeOptions;
+
+const diff = createDiffer<Board>(options);
+const merge = createMerger<Board>(options);
+
+const encode = (delta: unknown) =>
+  JSON.stringify(delta, (_key, value: unknown) => (value === DELETE ? DELETE_TOKEN : value));
+const decode = <T>(delta: T): T => JSON.parse(encode(delta)) as T;
+
+function board(): Board {
+  return {
+    title: "Board",
+    subtitle: "draft",
+    meta: { owner: "ada", version: 1 },
+    settings: { theme: "dark" },
+    rows: [
+      { id: 1, title: "A" },
+      { id: 2, title: "B" },
+    ],
+    tags: ["a"],
+    blob: { raw: [1] },
+  };
+}
+
+/** A copy of the board's rows by identity, so unchanged rows match by data alone. */
+function withRows(base: Board, ...rows: (number | Row)[]): Board {
+  const copy = structuredClone(base);
+  copy.rows = rows.map((row) =>
+    typeof row === "number" ? structuredClone(base.rows.find((r) => r.id === row)!) : row,
+  );
+  return copy;
+}
+
+describe("createDiffer", () => {
+  test("updates and appends give a patch list, and untouched siblings keep their reference", () => {
+    const base = board();
+    const { subtitle: _removed, ...rest } = structuredClone(base);
+    const next: Board = {
+      ...rest,
+      meta: { owner: "ada", version: 2 },
+      rows: [{ id: 1, title: "A2" }, structuredClone(base.rows[1]!), { id: 3, title: "C" }],
+    };
+
+    const delta = diff(base, next);
+    expect(delta).toEqual({
+      subtitle: DELETE,
+      meta: { version: 2 },
+      rows: [
+        { id: 1, title: "A2" },
+        { id: 3, title: "C" },
+      ],
+    });
+
+    const result = merge(base, delta);
+    expect(result).toEqual(next);
+    expect(result.settings).toBe(base.settings);
+    expect(result.rows[1]).toBe(base.rows[1]);
+  });
+
+  test("a lost identity, a move or an insert before a survivor gives { $all }", () => {
+    const base = board();
+    const c: Row = { id: 3, title: "C" };
+    const cases: [Board, unknown][] = [
+      [withRows(base, 2), { $all: [2] }],
+      [withRows(base, 1, c), { $all: [1, c] }],
+      [withRows(base, 2, 1), { $all: [2, 1] }],
+      [withRows(base, c, 1, 2), { $all: [c, 1, 2] }],
+      [withRows(base), { $all: [] }],
+    ];
+
+    for (const [next, rows] of cases) {
+      const delta = diff(base, next);
+      expect(delta).toEqual({ rows });
+      const result = merge(base, delta);
+      expect(result).toEqual(next);
+      for (const row of result.rows) {
+        if (row.id !== 3) expect(row).toBe(base.rows.find((r) => r.id === row.id));
+      }
+    }
+  });
+
+  test("bare identities keep unchanged items by reference through JSON, under item swap too", () => {
+    for (const listOptions of [wire, swap]) {
+      const base = board();
+      const next = withRows(base, 2, { id: 1, title: "A2" }, { id: 3, title: "C" });
+      const result = createMerger<Board>(listOptions)(
+        base,
+        decode(createDiffer<Board>(listOptions)(base, next)),
+      );
+      expect(result).toEqual(next);
+      expect(result.rows[0]).toBe(base.rows[1]);
+    }
+  });
+
+  test("under item swap a changed item is sent and merged by reference", () => {
+    const base = board();
+    const changed: Row = { id: 2, title: "B2" };
+    const next = withRows(base, 1, changed);
+
+    const delta = createDiffer<Board>(swap)(base, next);
+    expect(delta.rows).toEqual([changed]);
+    expect((delta.rows as Row[])[0]).toBe(changed);
+
+    const result = createMerger<Board>(swap)(base, delta);
+    expect(result.rows[0]).toBe(base.rows[0]);
+    expect(result.rows[1]).toBe(changed);
+  });
+
+  test("replacements and unkeyed arrays are unmentioned when equal and sent whole when changed", () => {
+    const base = board();
+    expect(diff(base, { ...base, tags: ["a"], blob: { raw: [1] } })).toEqual({});
+
+    const next = { ...base, tags: ["a", "b"], blob: { raw: [1, 2] } };
+    const delta = diff(base, next);
+    expect(delta).toEqual({ tags: next.tags, blob: next.blob });
+    expect(delta.tags).toBe(next.tags);
+    expect(delta.blob).toBe(next.blob);
+  });
+
+  test("empty containers materialize over absent and wrong-shaped values", () => {
+    const diffTree = createDiffer<Tree>(options);
+    const mergeTree = createMerger<Tree>(options);
+    const next = { settings: {}, rows: [] };
+
+    for (const base of [{}, { settings: 5, rows: "none" }]) {
+      const delta = diffTree(base, next);
+      expect(delta).toEqual({ settings: {}, rows: [] });
+      expect(mergeTree(base, delta)).toEqual(next);
+    }
+  });
+
+  test("an unchanged state diffs to {}", () => {
+    const base = board();
+    expect(Reflect.ownKeys(diff(base, base))).toEqual([]);
+    expect(Reflect.ownKeys(diff(base, structuredClone(base)))).toEqual([]);
+  });
+
+  test("throws KeyfoldDiffError for a change no delta can carry", () => {
+    const diffTree = createDiffer<Tree>(options);
+    const diffWire = createDiffer<Tree>(wire);
+    const unencodable: [typeof diffTree, Tree, unknown][] = [
+      [diffTree, {}, null],
+      [diffTree, {}, []],
+      [diffTree, { rows: [] }, { rows: { q: 1 } }],
+      [diffTree, { a: 1 }, { a: DELETE }],
+      [diffWire, { a: 1 }, { a: DELETE_TOKEN }],
+      [diffTree, {}, JSON.parse('{"__proto__":{"x":1}}')],
+      [diffTree, JSON.parse('{"prototype":1}'), {}],
+      [diffTree, JSON.parse('{"constructor":1}'), JSON.parse('{"constructor":2}')],
+    ];
+    for (const [differ, base, next] of unencodable) {
+      expect(() => differ(base, next as Tree)).toThrow(KeyfoldDiffError);
+    }
+  });
+
+  test("omits unchanged values that a delta could not carry", () => {
+    expect(createDiffer<Tree>(wire)({ t: DELETE_TOKEN, a: 1 }, { t: DELETE_TOKEN, a: 2 })).toEqual({
+      a: 2,
+    });
+    const diffTree = createDiffer<Tree>(options);
+    expect(diffTree({ rows: { q: 1 }, z: 1 }, { rows: { q: 1 }, z: 2 })).toEqual({ z: 2 });
+    expect(
+      diffTree(
+        JSON.parse('{"constructor":{"a":1},"z":1}'),
+        JSON.parse('{"constructor":{"a":1},"z":2}'),
+      ),
+    ).toEqual({ z: 2 });
+    // The token without wireDeletes is a plain string.
+    expect(diffTree({ a: 1 }, { a: DELETE_TOKEN })).toEqual({ a: DELETE_TOKEN });
+  });
+
+  test("the wire token inside an unkeyed array or a replacement round-trips as data", () => {
+    const base: Tree = { tags: ["a"], blob: { raw: [1] } };
+    const next: Tree = { tags: [DELETE_TOKEN], blob: { raw: DELETE_TOKEN } };
+    const delta = decode(createDiffer<Tree>(wire)(base, next));
+    expect(createMerger<Tree>(wire)(base, delta)).toEqual(next);
+  });
+
+  test("throws KeyfoldMergeError for a keyed list a merge would reject", () => {
+    const base = board();
+    const duplicated = withRows(base, 1, 1);
+    expect(() => diff(base, duplicated)).toThrow(KeyfoldMergeError);
+    expect(() => diff(duplicated, base)).toThrow(KeyfoldMergeError);
+  });
+
+  test("throws KeyfoldMergeError for an identity that cannot describe itself", () => {
+    const base = board();
+    for (const id of [Object.create(null), JSON.parse('{"toString":0}')]) {
+      const invalid = withRows(base, { id, title: "X" } as unknown as Row);
+      expect(() => diff(base, invalid)).toThrow(KeyfoldMergeError);
+      expect(() => diff(invalid, base)).toThrow(KeyfoldMergeError);
+    }
+  });
+
+  test("never reads a value both states share by reference", () => {
+    const trap = {
+      get boom(): never {
+        throw new Error("read a shared value");
+      },
+    };
+    const diffTree = createDiffer<Tree>(options);
+    expect(diffTree({ trap, x: 1 }, { trap, x: 2 })).toEqual({ x: 2 });
+
+    const shared = Object.defineProperty({ id: 1 }, "title", {
+      enumerable: true,
+      get: (): never => {
+        throw new Error("read a shared item's payload");
+      },
+    });
+    const inserted = { id: 2, title: "B" };
+    expect(diffTree({ rows: [shared] }, { rows: [shared, inserted] })).toEqual({
+      rows: [inserted],
+    });
+    expect(diffTree({ rows: [shared] }, { rows: [inserted, shared] })).toEqual({
+      rows: { $all: [inserted, 1] },
+    });
+  });
+
+  test("an own toString is a field and an inherited one is not", () => {
+    const diffTree = createDiffer<Tree>();
+    const mergeTree = createMerger<Tree>();
+    const base = { toString: "own", a: 1 };
+
+    const removed = diffTree(base, { a: 1 });
+    expect(removed).toEqual({ toString: DELETE });
+    expect(Object.hasOwn(mergeTree(base, removed), "toString")).toBe(false);
+
+    expect(Reflect.ownKeys(diffTree({ a: 1 }, {}))).toEqual(["a"]);
+    expect(diffTree({}, { toString: 1 })).toEqual({ toString: 1 });
+  });
+
+  test("diffs deep-frozen states without writing to them", () => {
+    const base = deepFreeze(board());
+    const next = deepFreeze({
+      ...withRows(base, 2, { id: 1, title: "A2" }),
+      meta: { owner: "bob", version: 1 },
+    });
+    expect(merge(base, diff(base, next))).toEqual(next);
+  });
+
+  test("-0 and Infinity round-trip in memory but lie outside the JSON domain", () => {
+    const diffTree = createDiffer<Tree>(wire);
+    const mergeTree = createMerger<Tree>(wire);
+    const base = { zero: 0, limit: 1 };
+    const next = { zero: -0, limit: Infinity };
+
+    const delta = diffTree(base, next);
+    const result = mergeTree(base, delta);
+    expect(Object.is(result.zero, -0)).toBe(true);
+    expect(result.limit).toBe(Infinity);
+    // JSON writes -0 as 0 and Infinity as null, so the wire guarantee excludes them.
+    expect(mergeTree(base, decode(delta))).toEqual({ zero: 0, limit: null });
+  });
+});

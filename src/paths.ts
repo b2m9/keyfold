@@ -5,11 +5,17 @@ import type { MergeOptions } from "./types.js";
 /** The policy-tree edge used when recursion enters a keyed-list item. */
 export const ITEM = "[]";
 
-/** A node in the path policy compiled once by `createMerger`. */
+/** A node in the path policy compiled once per merger or differ. */
 export interface PolicyNode {
   keyField?: string;
   replace?: boolean;
   children?: Map<string, PolicyNode>;
+}
+
+/** The path of one field below `path`, as error messages name it. */
+export function fieldPath(path: string, key: PropertyKey): string {
+  if (typeof key !== "string") return `${path}[${String(key)}]`;
+  return path === "" ? key : `${path}.${key}`;
 }
 
 export interface CompiledOptions {
