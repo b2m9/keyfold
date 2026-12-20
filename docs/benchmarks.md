@@ -259,8 +259,8 @@ _8be1285, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 1.7, 2026-12-20
 | W5 1000-frame stream       |        1.002 | 0.994–1.007 |    1.00× | ok      |
 | W6 complete list over 10k  |        0.990 | 0.975–1.010 |    1.01× | ok      |
 
-Every median sits inside the control's spread, so the extraction costs
-nothing measurable. The merge path is the same in `a06771d`, which changes only
+The largest median against `origin/main` is 1.006 (W3), well under 1.10, so
+no workload regresses. The merge path is the same in `a06771d`, which changes only
 the differ.
 
 ## Wins
