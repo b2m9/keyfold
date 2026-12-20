@@ -1,4 +1,4 @@
-import { DELETE, type Delta } from "../src/index.js";
+import { createMerger, DELETE, type Delta, type MergeOptions } from "../src/index.js";
 
 interface Shape {
   required: string;
@@ -90,3 +90,51 @@ export const atomicSubclassErrorDelta: Delta<{ error: HttpError }, HttpError> = 
   // @ts-expect-error atomic errors must be supplied whole
   error: { status: 404 },
 };
+
+declare const shape: Shape;
+
+// Complete lists are admitted only by a merger whose options statically carry keyBy.
+const keyedMerge = createMerger<Shape>({ keyBy: { items: "id" } });
+keyedMerge(shape, {
+  items: { $all: ["a", { id: "b", value: 2 }, { id: "c", $delete: undefined }] },
+});
+keyedMerge(shape, valid);
+
+// A generic wrapper passes a plain Delta<T> to a keyed merger; the compiler
+// cannot relate it to the keyed delta type for an unresolved T.
+export function patchGeneric<T extends object>(s: T, d: Delta<T>) {
+  return createMerger<T>({ keyBy: { items: "id" } })(s, d);
+}
+export function patchUnconstrained<T>(s: T, d: Delta<T>) {
+  return createMerger<T>({ keyBy: { items: "id" } })(s, d);
+}
+
+const tombstone = { id: "a", $delete: true as const };
+// @ts-expect-error a complete list removes by omission, so it rejects a tombstone entry
+keyedMerge(shape, { items: { $all: [tombstone] } });
+
+// @ts-expect-error a merger without keyBy admits no complete list
+createMerger<Shape>()(shape, { items: { $all: ["a"] } });
+
+const widened: MergeOptions = { keyBy: { items: "id" } };
+// @ts-expect-error a MergeOptions annotation drops keyBy from the static type
+createMerger<Shape>(widened)(shape, { items: { $all: ["a"] } });
+
+const declared = { keyBy: { items: "id" } } satisfies MergeOptions;
+createMerger<Shape>(declared)(shape, { items: { $all: ["a"] } });
+if (widened.keyBy !== undefined) {
+  createMerger<Shape>({ ...widened, keyBy: widened.keyBy })(shape, { items: { $all: ["a"] } });
+}
+
+export function forward(options?: MergeOptions): (base: Shape, delta: Delta<Shape>) => Shape {
+  return createMerger<Shape>(options);
+}
+export const inferred: ReturnType<typeof createMerger<Shape>> = createMerger<Shape>();
+
+const keyedAny = createMerger<{ tags: string[]; models: Model[] }, Model>({
+  keyBy: { tags: "id" },
+});
+// @ts-expect-error primitive elements have no complete-list form
+keyedAny({ tags: [], models: [] }, { tags: { $all: ["a"] } });
+// @ts-expect-error atomic elements have no complete-list form
+keyedAny({ tags: [], models: [] }, { models: { $all: [] } });

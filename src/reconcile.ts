@@ -13,7 +13,7 @@ interface Patch {
   tombstone: boolean;
 }
 
-/** Reconcile one keyed list while preserving base order and appending inserts. */
+/** Patch one keyed list while preserving base order and appending inserts. */
 export function reconcile(
   base: readonly unknown[],
   delta: readonly unknown[],
@@ -30,19 +30,11 @@ export function reconcile(
   let changed = false;
 
   for (const rawItem of base) {
-    const { id, item } = readKeyedItem(rawItem, identityField, context.wireDeletes, path, "base");
+    const { id, item } = readBaseItem(rawItem, identityField, context.wireDeletes, path);
     if (seenBaseIds.has(id)) {
       throw new KeyfoldMergeError(`duplicate identity ${show(id)} in base list at '${path}'`);
     }
     seenBaseIds.add(id);
-
-    // A verbatim item swap may store an undefined marker; only a mentioned
-    // one is a tombstone that leaked into state.
-    if (mentionedValue(item, "$delete") !== undefined) {
-      throw new KeyfoldMergeError(
-        `base item ${show(id)} at '${path}' contains the reserved '$delete' field`,
-      );
-    }
 
     const patch = patches.get(id);
     if (patch === undefined) {
@@ -75,6 +67,94 @@ export function reconcile(
   // corrupt ids. Empty deltas, absent-target tombstones, and patches that
   // restate current values all count as no-ops.
   return changed ? next : base;
+}
+
+/** Rebuild one keyed list with exactly the members, in the order, that `$all` declares. */
+export function reconcileAll(
+  base: readonly unknown[],
+  wrapper: Record<string, unknown>,
+  identityField: string,
+  itemPolicy: PolicyNode | undefined,
+  context: FoldContext,
+  path: string,
+): readonly unknown[] {
+  let entries: unknown;
+  for (const key of enumerableOwnKeys(wrapper)) {
+    const value = mentionedValue(wrapper, key);
+    if (value === undefined) continue;
+    if (key !== "$all") {
+      throw new KeyfoldMergeError(`'$all' at '${path}' cannot be combined with other fields`);
+    }
+    entries = value;
+  }
+  if (!Array.isArray(entries)) {
+    throw new KeyfoldMergeError(`keyed list at '${path}' takes an array or { $all: [...] }`);
+  }
+
+  // The base is indexed, and so validated, before any entry is read: a clear
+  // must not hide a corrupt list any more than a no-op patch may.
+  const baseById = new Map<string | number, Record<string, unknown>>();
+  for (const rawItem of base) {
+    const { id, item } = readBaseItem(rawItem, identityField, context.wireDeletes, path);
+    if (baseById.has(id)) {
+      throw new KeyfoldMergeError(`duplicate identity ${show(id)} in base list at '${path}'`);
+    }
+    baseById.set(id, item);
+  }
+
+  const seen = new Set<string | number>();
+  const next: unknown[] = [];
+  let changed = false;
+  for (const entry of entries as readonly unknown[]) {
+    let id: string | number;
+    let value: unknown;
+    if (typeof entry === "string" || typeof entry === "number") {
+      // A bare identity carries no item, so it can only keep one.
+      id = readIdentity(entry, identityField, context.wireDeletes, path, "delta");
+      value = baseById.get(id);
+      if (value === undefined) {
+        throw new KeyfoldMergeError(`'$all' at '${path}' keeps ${show(id)}, which the base lacks`);
+      }
+    } else {
+      const read = readKeyedItem(entry, identityField, context.wireDeletes, path, "delta");
+      id = read.id;
+      // Omission is the delete here; a tombstone would be a second spelling
+      // that could contradict it.
+      if (mentionedValue(read.item, "$delete") !== undefined) {
+        throw new KeyfoldMergeError(
+          `'$all' at '${path}' removes by omission, so item ${show(id)} cannot carry '$delete'`,
+        );
+      }
+      value = context.fold(baseById.get(id), read.item, itemPolicy, `${path}[]`);
+    }
+    if (seen.has(id)) {
+      throw new KeyfoldMergeError(`duplicate identity ${show(id)} in delta list at '${path}'`);
+    }
+    seen.add(id);
+    if (!Object.is(value, base[next.length])) changed = true;
+    next.push(value);
+  }
+
+  // The declared list is data, so it never collapses to a non-array base;
+  // only a position-for-position restatement keeps the base reference.
+  return changed || next.length !== base.length ? next : base;
+}
+
+function readBaseItem(
+  value: unknown,
+  identityField: string,
+  wireDeletes: boolean,
+  path: string,
+): { id: string | number; item: Record<string, unknown> } {
+  const read = readKeyedItem(value, identityField, wireDeletes, path, "base");
+  // A verbatim item swap may store an undefined marker; only a mentioned
+  // one is a tombstone that leaked into state.
+  if (mentionedValue(read.item, "$delete") !== undefined) {
+    throw new KeyfoldMergeError(
+      `base item ${show(read.id)} at '${path}' contains the reserved '$delete' field`,
+    );
+  }
+  return read;
 }
 
 function indexDelta(
@@ -117,6 +197,16 @@ function readKeyedItem(
       `${source} item at '${path}' has no identity field '${identityField}'`,
     );
   }
+  return { id: readIdentity(id, identityField, wireDeletes, path, source), item: value };
+}
+
+function readIdentity(
+  id: unknown,
+  identityField: string,
+  wireDeletes: boolean,
+  path: string,
+  source: "base" | "delta",
+): string | number {
   // Under the wire protocol the token cannot be an identity: the item fold
   // would consume it as a field delete and emit an item with no identity.
   if (wireDeletes && id === DELETE_TOKEN) {
@@ -133,7 +223,7 @@ function readKeyedItem(
     typeof id === "string" ||
     (typeof id === "number" && Number.isFinite(id) && !Object.is(id, -0))
   ) {
-    return { id, item: value };
+    return id;
   }
 
   throw new KeyfoldMergeError(

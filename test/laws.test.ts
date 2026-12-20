@@ -77,6 +77,37 @@ describe("laws", () => {
     );
   });
 
+  test("a complete list of bare identities keeps exactly those items, in order, by reference", () => {
+    const cases = policy
+      .filter((drawn) => drawn.itemsKeyed)
+      .chain((drawn) =>
+        fc.tuple(
+          fc.constant(drawn),
+          validState(drawn).filter((base) => Array.isArray(base.items)),
+        ),
+      )
+      .chain(([drawn, base]) =>
+        fc.tuple(fc.constant(drawn), fc.constant(base), fc.shuffledSubarray(base.items as Tree[])),
+      );
+    fc.assert(
+      fc.property(cases, ([drawn, base, kept]) => {
+        const merge = createMerger<Tree>(mergeOptions(drawn));
+        const next = merge(base, { items: { $all: kept.map((item) => item.id) } } as Delta<Tree>);
+        const items = base.items as Tree[];
+
+        expect(next.items).toHaveLength(kept.length);
+        kept.forEach((item, index) => expect((next.items as Tree[])[index]).toBe(item));
+        expect(Reflect.ownKeys(next)).toEqual(Reflect.ownKeys(base));
+        for (const key of Reflect.ownKeys(base)) {
+          if (key !== "items") expect(next[key]).toBe(base[key]);
+        }
+        const restated = kept.length === items.length && kept.every((item, i) => item === items[i]);
+        expect(next === base).toBe(restated);
+      }),
+      fuzz,
+    );
+  });
+
   test("restating any projection of a state returns it by reference", () => {
     const cases = policy.chain((drawn) =>
       fc.tuple(fc.constant(drawn), validState(drawn), fc.infiniteStream(fc.boolean())),
@@ -106,11 +137,12 @@ function restate(state: Tree, options: MergeOptions, pick: () => boolean): unkno
     const idField = at === null ? undefined : options.keyBy?.[at];
     if (idField !== undefined && Array.isArray(current)) {
       const itemPath = `${at}[]`;
-      return current
-        .filter(pick)
-        .map((item: Tree) =>
-          replace.has(itemPath) ? item : { ...fields(item, itemPath), [idField]: item[idField] },
-        );
+      const patch = (item: Tree) =>
+        replace.has(itemPath) ? item : { ...fields(item, itemPath), [idField]: item[idField] };
+      // A complete list must name every item in place, bare or patched.
+      if (pick())
+        return { $all: current.map((item: Tree) => (pick() ? item[idField] : patch(item))) };
+      return current.filter(pick).map(patch);
     }
     return isPlain(current) ? fields(current, at) : current;
   };
@@ -118,7 +150,10 @@ function restate(state: Tree, options: MergeOptions, pick: () => boolean): unkno
     const restated: Tree = {};
     for (const [key, value] of mentioned(record)) {
       if (!pick() || (options.wireDeletes === true && value === DELETE_TOKEN)) continue;
-      restated[key] = visit(value, childPath(at, key));
+      const path = childPath(at, key);
+      // No delta restates a plain object at a keyed path: it would be an operator.
+      if (isPlain(value) && path !== null && options.keyBy?.[path] !== undefined) continue;
+      restated[key] = visit(value, path);
     }
     return restated;
   };

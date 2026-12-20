@@ -194,24 +194,26 @@ function extend(
 
 /**
  * A non-empty valid keyed list with one protocol violation inserted: a
- * duplicate identity, or one of the given bad items.
+ * duplicate of its first entry, or one of the given bad entries.
  */
-function broken(
-  item: fc.Arbitrary<Fields>,
-  idField: string,
+function broken<T>(
+  list: fc.Arbitrary<T[]>,
+  duplicate: (entries: T[]) => unknown,
   bad: fc.Arbitrary<unknown>,
 ): fc.Arbitrary<unknown[]> {
-  const duplicate = (items: Fields[]): unknown => ({ [idField]: items[0]?.[idField] });
   const violation = fc.oneof(
     fc.constant(duplicate),
     bad.map((entry) => () => entry),
   );
-  return fc.tuple(uniqueList(item, idField, 1), violation, fc.nat()).map(([items, make, at]) => {
-    const result: unknown[] = [...items];
-    result.splice(at % (items.length + 1), 0, make(items));
+  return fc.tuple(list, violation, fc.nat()).map(([entries, make, at]) => {
+    const result: unknown[] = [...entries];
+    result.splice(at % (entries.length + 1), 0, make(entries));
     return result;
   });
 }
+
+/** A stub that repeats the identity of a list's first item. */
+const stubOfFirst = (idField: string) => (items: Fields[]) => ({ [idField]: items[0]?.[idField] });
 
 function uniqueList(item: fc.Arbitrary<Fields>, idField: string, minLength = 0) {
   return fc.uniqueArray(item, { minLength, maxLength: 4, selector: (entry) => entry[idField] });
@@ -258,7 +260,10 @@ function stateFor(validFor?: Policy): fc.Arbitrary<Fields> {
     // Rare, since a corrupt base list rejects every later step that reaches it.
     return fc.oneof(
       { weight: 9, arbitrary: valid },
-      { weight: 1, arbitrary: broken(item, idField, bad) },
+      {
+        weight: 1,
+        arbitrary: broken(uniqueList(item, idField, 1), stubOfFirst(idField), bad),
+      },
     );
   };
   // A generic value in place of a keyed list. A valid state keeps arrays out of
@@ -340,7 +345,7 @@ function deltaFor(memory: boolean, policy?: Policy): fc.Arbitrary<unknown> {
     symbolValue?: fc.Arbitrary<unknown>,
   ) => decorate(fc.record(fields, { requiredKeys, noNullPrototype: !memory }), symbolValue);
   const dictionary = (values: fc.Arbitrary<unknown>) =>
-    fc.dictionary(fc.constantFrom("a", "b", "c", "[]", "$delete"), values, {
+    fc.dictionary(fc.constantFrom("a", "b", "c", "[]", "$delete", "$all"), values, {
       maxKeys: 3,
       noNullPrototype: !memory,
     });
@@ -422,9 +427,49 @@ function deltaFor(memory: boolean, policy?: Policy): fc.Arbitrary<unknown> {
         ),
       },
     );
+    // A complete list mixes upserts with bare identities. Its violations add
+    // tombstones, markers and invalid bare identities to the patch-list ones.
+    const member = fc.oneof({ weight: 3, arbitrary: upsert }, { weight: 1, arbitrary: id });
+    const members = (minLength: number) =>
+      fc.uniqueArray(member, {
+        minLength,
+        maxLength: 4,
+        selector: (entry) => (typeof entry === "object" ? (entry as Fields)[idField] : entry),
+      });
+    const badMember = fc.oneof(
+      bad,
+      tombstone,
+      id.map((v) => ({ [idField]: v, $delete: false })),
+      memory
+        ? fc.constantFrom<unknown>(-0, Number.NaN, Infinity, null, true)
+        : fc.constantFrom<unknown>(null, true),
+    );
+    const wrapper = (entries: fc.Arbitrary<unknown>) =>
+      decorate(fc.record({ $all: entries }, { noNullPrototype: !memory }), field);
+    const complete = fc.oneof(
+      { weight: 4, arbitrary: wrapper(members(0)) },
+      { weight: 1, arbitrary: fc.constant({ $all: [] }) },
+      { weight: 1, arbitrary: wrapper(broken(members(1), (entries) => entries[0], badMember)) },
+      {
+        weight: 1,
+        // An undefined `$all` is memory-only: verbatim at an unkeyed
+        // position, it would be data that JSON rewrites.
+        arbitrary: fc.constantFrom<unknown>(
+          { $all: [], a: 1 },
+          { $all: {} },
+          { $all: "a" },
+          {},
+          ...(memory ? [{ $all: undefined }] : []),
+        ),
+      },
+    );
     return fc.oneof(
       { weight: 3, arbitrary: uniqueList(entry, idField) },
-      { weight: 1, arbitrary: broken(entry, idField, bad) },
+      {
+        weight: 1,
+        arbitrary: broken(uniqueList(entry, idField, 1), stubOfFirst(idField), bad),
+      },
+      { weight: 2, arbitrary: complete },
     );
   };
 
@@ -509,12 +554,35 @@ export function jsonDelta(policy: Policy): fc.Arbitrary<unknown> {
   return deltaFor(false, policy);
 }
 
-/** A policy, a state, and 1–8 steps, each a delta and whether it arrives through JSON. */
+/**
+ * Draws for a complete list derived from the state a step meets, since steps
+ * are generated without seeing it and independent bare identities rarely
+ * match a base item: per item a sort rank and whether it is dropped, kept by
+ * bare identity, restated as a stub, or patched with `value`.
+ */
+const derivation = fc.record({
+  ranks: fc.array(fc.tuple(fc.nat(), fc.constantFrom("drop", "bare", "stub", "patch")), {
+    minLength: 4,
+    maxLength: 4,
+  }),
+  value: jsonScalar,
+});
+
+export type Derivation = typeof derivation extends fc.Arbitrary<infer T> ? T : never;
+
+/**
+ * A policy, a state, and 1–8 steps, each a delta, whether it arrives through
+ * JSON, and sometimes a derivation that replaces it.
+ */
 export const fuzzCase = fc.record({
   policy,
   state,
   steps: fc.array(
     fc.record({
+      derived: fc.oneof(
+        { weight: 3, arbitrary: fc.constant(undefined) },
+        { weight: 1, arbitrary: derivation },
+      ),
       delta,
       json: fc.oneof(
         { weight: 3, arbitrary: fc.constant(false) },

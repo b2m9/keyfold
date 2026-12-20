@@ -1,7 +1,7 @@
 import { KeyfoldMergeError } from "./errors.js";
 import { copyPlainObject, enumerableOwnKeys, isPlainObject, mentionedValue } from "./objects.js";
 import { compileOptions, ITEM, type PolicyNode } from "./paths.js";
-import { reconcile, type FoldContext } from "./reconcile.js";
+import { reconcile, reconcileAll, type FoldContext } from "./reconcile.js";
 import { DELETE, DELETE_TOKEN } from "./sentinels.js";
 import type { Delta, MergeOptions } from "./types.js";
 
@@ -23,10 +23,21 @@ const UNMENTIONED = Symbol("unmentioned");
  * base tree, and a merge that changes nothing returns `base` by reference.
  *
  * The delta must be a plain object; anything else throws `KeyfoldMergeError`.
+ *
+ * Options whose static type carries `keyBy` admit `{ $all: [...] }` complete
+ * lists in the delta type. Declare them with `satisfies MergeOptions` rather
+ * than a `MergeOptions` annotation, which makes `keyBy` optional.
  */
 export function createMerger<T, Atomic = never>(
+  options: MergeOptions & { readonly keyBy: NonNullable<MergeOptions["keyBy"]> },
+): (base: T, delta: Delta<T, Atomic> | Delta<T, Atomic, true>) => T;
+/** Without a static `keyBy`, the delta type admits no complete lists. */
+export function createMerger<T, Atomic = never>(
+  options?: MergeOptions,
+): (base: T, delta: Delta<T, Atomic>) => T;
+export function createMerger<T, Atomic = never>(
   options: MergeOptions = {},
-): (base: T, delta: Delta<T, Atomic>) => T {
+): (base: T, delta: Delta<T, Atomic, true>) => T {
   const compiled = compileOptions(options);
   const context: FoldContext = {
     wireDeletes: compiled.wireDeletes,
@@ -53,23 +64,21 @@ function fold(
   // Replace is deliberately a pointer swap: no traversal or sanitizing pass.
   if (policy?.replace === true) return delta;
 
-  if (Array.isArray(delta)) {
-    if (policy?.keyField !== undefined) {
-      const workingBase = Array.isArray(base) ? base : [];
-      const folded = reconcile(
-        workingBase,
-        delta,
-        policy.keyField,
-        policy.children?.get(ITEM),
-        context,
-        path,
-      );
+  if (policy?.keyField !== undefined) {
+    const workingBase = Array.isArray(base) ? base : [];
+    const itemPolicy = policy.children?.get(ITEM);
+    if (Array.isArray(delta)) {
+      const folded = reconcile(workingBase, delta, policy.keyField, itemPolicy, context, path);
       // A synthetic container is scaffolding, not a write, so item operations
       // that all found nothing collapse back to the original value. An empty
       // list is not a failed operation: it is data, and it materializes.
       return Object.is(folded, workingBase) && delta.length > 0 ? base : folded;
     }
-    return delta;
+    // At a keyed path the object position is the complete-list operator. It
+    // is data: it always leaves the list it declares, so it never collapses.
+    if (isPlainObject(delta)) {
+      return reconcileAll(workingBase, delta, policy.keyField, itemPolicy, context, path);
+    }
   }
 
   if (isPlainObject(delta)) {
@@ -114,10 +123,9 @@ function foldObject(
       continue;
     }
 
-    const childPolicy =
-      // The policy ITEM edge is entered only by reconciliation. A literal
-      // data key named '[]' and symbol keys must not inherit item policy.
-      typeof key === "string" && key !== ITEM ? policy?.children?.get(key) : undefined;
+    // Symbol keys never inherit policy. The '[]' item edge cannot be reached
+    // here: only keyed nodes carry it, and they never enter the object fold.
+    const childPolicy = typeof key === "string" ? policy?.children?.get(key) : undefined;
     const baseValue = hasBase ? baseByKey[key] : undefined;
     const folded = fold(
       baseValue,

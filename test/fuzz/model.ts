@@ -86,6 +86,9 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
     if (idField !== undefined && Array.isArray(delta)) {
       return reconcile(slot, delta, idField, `${path}[]`);
     }
+    if (idField !== undefined && isPlain(delta)) {
+      return complete(slot, delta, idField, `${path}[]`);
+    }
     if (isPlain(delta)) return foldObject(slot, delta, path);
     return delta;
   }
@@ -120,7 +123,10 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
 
   function identity(item: unknown, idField: string): Identity {
     if (!isPlain(item)) throw new ModelError("keyed item is not a plain object");
-    const id = mentionedField(item, idField);
+    return validIdentity(mentionedField(item, idField));
+  }
+
+  function validIdentity(id: unknown): Identity {
     const valid =
       typeof id === "string" ||
       (typeof id === "number" && Number.isFinite(id) && !Object.is(id, -0));
@@ -150,13 +156,7 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
       if (isTombstone(item as Fields, idField)) tombstones.add(id);
     }
 
-    // Every slot is an item, so a hole is an invalid one.
-    const items: unknown[] = Array.isArray(slot) ? Array.from(slot) : [];
-    const ids = items.map((item) => identity(item, idField));
-    if (items.some((item) => mentionedField(item as object, "$delete") !== undefined)) {
-      throw new ModelError("base item mentions $delete");
-    }
-    if (new Set(ids).size !== ids.length) throw new ModelError("duplicate base identity");
+    const { items, ids } = baseList(slot, idField);
 
     if (delta.length === 0) return Array.isArray(slot) ? slot : built([], slot);
     const survivors = items.flatMap((item, index) => {
@@ -170,6 +170,43 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
     // Tombstones alone over a missing list are missed operators, not data.
     if (!Array.isArray(slot) && inserts.length === 0) return slot;
     return built([...survivors, ...inserts], slot);
+  }
+
+  function baseList(slot: unknown, idField: string): { items: unknown[]; ids: Identity[] } {
+    // Every slot is an item, so a hole is an invalid one.
+    const items: unknown[] = Array.isArray(slot) ? Array.from(slot) : [];
+    const ids = items.map((item) => identity(item, idField));
+    if (items.some((item) => mentionedField(item as object, "$delete") !== undefined)) {
+      throw new ModelError("base item mentions $delete");
+    }
+    if (new Set(ids).size !== ids.length) throw new ModelError("duplicate base identity");
+    return { items, ids };
+  }
+
+  // The declared list is always built; `difference` demands the base
+  // reference when it restates every position.
+  function complete(slot: unknown, delta: object, idField: string, itemPath: string) {
+    const fields = mentioned(delta);
+    const entries = fields.get("$all");
+    if (fields.size !== 1 || !Array.isArray(entries)) throw new ModelError("not { $all: [...] }");
+    const { items, ids } = baseList(slot, idField);
+    const seen = new Set<Identity>();
+    const result = Array.from(entries, (entry: unknown) => {
+      const bare = typeof entry === "string" || typeof entry === "number";
+      const id = bare ? validIdentity(entry) : identity(entry, idField);
+      if (seen.has(id)) throw new ModelError("duplicate delta identity");
+      seen.add(id);
+      const at = ids.indexOf(id);
+      if (bare) {
+        if (at < 0) throw new ModelError("a bare identity the base lacks");
+        return items[at];
+      }
+      if (mentionedField(entry as object, "$delete") !== undefined) {
+        throw new ModelError("a complete list removes by omission");
+      }
+      return fold(at < 0 ? ABSENT : items[at], entry, itemPath);
+    });
+    return built(result, slot);
   }
 
   return (base, delta) => {

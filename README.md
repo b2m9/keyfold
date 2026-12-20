@@ -73,11 +73,43 @@ const next = merge(state, {
 
 The original `state` is untouched. Unmentioned object fields and list items survive, matching items are folded at their existing positions, new items append, and tombstones remove whole items. Untouched sibling subtrees retain their references.
 
+### Complete lists
+
+A list delta patches the items it names. To declare the whole list instead, wrap its entries in `{ $all: [...] }`: the result holds exactly those items, in that order.
+
+```ts
+const mergeBoard = createMerger<{ cards: Array<{ id: number; title: string }> }>({
+  keyBy: { cards: "id" },
+});
+
+const board = {
+  cards: [
+    { id: 1, title: "A" },
+    { id: 2, title: "B" },
+    { id: 3, title: "C" },
+  ],
+};
+
+mergeBoard(board, { cards: { $all: [3, 1, { id: 4, title: "D" }] } }).cards;
+// [{ id: 3, title: "C" }, { id: 1, title: "A" }, { id: 4, title: "D" }]
+```
+
+That covers what a patch cannot say: a new order (a kanban column, a playlist), a full membership where the producer does not know which stale items the client holds (who is online, search results), and a clear, spelled `{ $all: [] }`.
+
+- A bare identity (`3`) keeps that base item by reference. It must exist in the base, since it carries no item to insert.
+- An object entry folds onto the base item with its identity, or inserts, exactly like a list-delta item. Nested lists inside it follow their own form, so a nested list delta still takes tombstones.
+- Base items the entries omit are removed. A direct entry that mentions `$delete` throws, since omission already removes it.
+- Duplicate identities, invalid identities, and any other entry throw `KeyfoldMergeError`.
+
+`$all` must be the only field the wrapper mentions, and it must be an array; `undefined` fields and unsafe keys are unmentioned, as everywhere. At a keyed path, any other plain object throws, `{}` included: it is a mistyped operator, not data to merge. `DELETE`, and `DELETE_TOKEN` with `wireDeletes`, still remove the field, and `undefined` leaves it unmentioned. Outside keyed paths `$all` is ordinary data.
+
+A complete list is data, not an operator that can miss: it always leaves an array at its field, materializing one over an absent or wrong-shaped value. It returns the base list by reference only when it restates every item in place.
+
 ## API
 
 ### `createMerger<T, Atomic = never>(options?)`
 
-Creates a reusable `(base: T, delta: Delta<T, Atomic>) => T` function.
+Creates a reusable `(base: T, delta: Delta<T, Atomic>) => T` function. When the static type of `options` carries `keyBy`, the delta type is `Delta<T, Atomic> | Delta<T, Atomic, true>`, which also admits complete lists (see Guardrails); the union keeps a generic wrapper that passes a plain `Delta<T>` compiling.
 
 The delta must be a plain object: the top level is not a field, so it is always an object merge, never a replacement or an operator. Any other delta, including `null`, an array, `DELETE`, `DELETE_TOKEN`, `undefined`, or a class instance, throws `KeyfoldMergeError` before any work. `Delta<T>` cannot fully enforce this for an untyped merger, a structurally loose `T`, or parsed JSON, so the runtime check is the guarantee.
 
@@ -147,7 +179,7 @@ Deleting a missing field is a no-op all the way up the tree. For example,
 deleting `profile.nickname` from `{}` returns the original `{}` instead of
 creating `{ profile: {} }`.
 
-Inside a keyed list, `{ id, $delete: true }` removes the whole item. `$delete` is reserved on keyed items: any mentioned `$delete` value other than `true` throws, and so does a tombstone carrying any further interpreted field. As during recursive object folding, unsafe keys are ignored and a field holding `undefined`, `$delete` included, is unmentioned, just as JSON drops it. Replacement values stay verbatim: a swapped-in item keeps an own `$delete: undefined` that JSON would drop.
+Inside a keyed list delta, `{ id, $delete: true }` removes the whole item. A complete list removes by omission instead, and rejects `$delete` on its direct entries. `$delete` is reserved on keyed items: any mentioned `$delete` value other than `true` throws, and so does a tombstone carrying any further interpreted field. As during recursive object folding, unsafe keys are ignored and a field holding `undefined`, `$delete` included, is unmentioned, just as JSON drops it. Replacement values stay verbatim: a swapped-in item keeps an own `$delete: undefined` that JSON would drop.
 
 For JSON transports, both sides can use the fixed exported token:
 
@@ -163,14 +195,13 @@ merge(state, delta); // removes coupon
 
 The token is interpreted only as an object field value. Nested inside a wholesale `replace` value or an unkeyed array, it remains an ordinary string. Item tombstones are already JSON-native and do not require `wireDeletes`.
 
-There is deliberately no "clear the list" operator: an empty keyed-list delta
-performs no item operations, so an existing list keeps its items and its
-reference. To empty an existing keyed list, tombstone every item, or leave the
-list unkeyed on a merger where wholesale replacement is what you mean.
+An empty keyed-list delta performs no item operations, so an existing list
+keeps its items and its reference. To empty an existing keyed list, send the
+complete list `{ $all: [] }`.
 
 ### Errors
 
-`createMerger` throws `KeyfoldConfigError` for malformed or contradictory options. A merger throws `KeyfoldMergeError` for a delta that is not a plain object and for the keyed-list protocol violations it detects, such as invalid or duplicate identities, malformed tombstones, and reserved values. Other out-of-contract input is not necessarily detected, and some of it throws natively instead — a cycle the fold recurses through raises `RangeError`. Both classes are exported for `instanceof` matching, and a throw never leaves a partially merged tree behind.
+`createMerger` throws `KeyfoldConfigError` for malformed or contradictory options. A merger throws `KeyfoldMergeError` for a delta that is not a plain object and for the keyed-list protocol violations it detects, such as invalid or duplicate identities, malformed tombstones, reserved values, a plain object other than `{ $all: [...] }` at a keyed path, and complete-list entries that are invalid, duplicated, carry `$delete`, or keep an identity the base lacks. Other out-of-contract input is not necessarily detected, and some of it throws natively instead — a cycle the fold recurses through raises `RangeError`. Both classes are exported for `instanceof` matching, and a throw never leaves a partially merged tree behind.
 
 ## Paths
 
@@ -189,15 +220,15 @@ All configuration is validated when the merger is created: bad grammar, reserved
 ## Semantics
 
 - Plain objects deep-merge using own enumerable fields.
-- Keyed lists reconcile by identity; survivors retain base order and inserts append.
+- Keyed lists reconcile by identity. A list delta patches the items it names: survivors retain base order and inserts append. A complete list `{ $all: [...] }` declares every member and their order.
 - Unkeyed arrays, scalars, and non-plain objects replace wholesale.
-- An empty object or keyed list in a delta is data: it ensures the field exists, replacing an absent or wrong-shaped value with an empty container. A container is empty when it mentions no field the fold interprets, so `{}` and `{ field: undefined }` mean the same thing here and survive JSON alike.
+- An empty object off a keyed path, or an empty keyed list delta, is data: it ensures the field exists, replacing an absent or wrong-shaped value with an empty container. A container is empty when it mentions no field the fold interprets, so `{}` and `{ field: undefined }` mean the same thing here and survive JSON alike. An empty list delta keeps an existing list, while `{ $all: [] }` always leaves an empty one. At a keyed path `{}` throws instead, since `{ $all }` is the only plain object it takes.
 - An operator that finds nothing to do is not data. Deleting an absent field, or tombstoning an absent item, preserves the original value and reference all the way up the tree, and never conjures a container to operate on.
 - New keyed items are folded onto nothing, so they follow those same rules. A `replace` boundary or unkeyed array inside the item is taken verbatim.
 - `__proto__`, `constructor`, and `prototype` keys in deltas are ignored wherever a delta object is folded, and never read. Inside a replaced value they are data like anything else.
 - The base is never mutated. A throw cannot leave a partial write behind.
 - A merge that changes nothing returns the base reference. Merged values count as unchanged when the recursive fold produces no change; wholesale replacements count as unchanged when `Object.is(base, delta)`, which for objects and arrays means the very same reference.
-- Every valid delta is deterministic and idempotent: re-applying the same delta object returns the previous result by reference. A separately decoded frame keeps that reference only when every replacement value is unchanged under `Object.is`. Ordinary JSON parsing satisfies that for primitives but allocates fresh objects and arrays, so a store can drop duplicate frames with one equality check only while none of them replace with an object or an array.
+- Every valid delta is deterministic and idempotent: re-applying the same delta object returns the previous result by reference. A separately decoded frame keeps that reference only when every replacement value is unchanged under `Object.is`. Ordinary JSON parsing satisfies that for primitives but allocates fresh objects and arrays, so a store can drop duplicate frames with one equality check only while none of them replace with an object or an array. Bare identities in a complete list keep that property.
 
 Once a replacement boundary is reached, replaced values, unkeyed arrays, and non-plain objects are taken as-is and their contents are never traversed or sanitized; that is what keeps replacement cheap. A `DELETE` or `$delete` inside such a value is not an operator, just data the caller put there. Before an `items[]` boundary, reconciliation still runs its normal item-shape, identity, uniqueness and tombstone checks, since that is what decides which item is being replaced.
 
@@ -207,13 +238,13 @@ Once a replacement boundary is reached, replaced values, unkeyed arrays, and non
 
 Nor is it an implementation of JSON Merge Patch; the tagline describes lineage, not wire compatibility. RFC 7396 spells deletion as `null`, which `keyfold` deliberately keeps as data, so feeding an actual merge-patch document to a merger sets fields to `null` instead of deleting them. If you need to consume real merge-patch documents, translate them before merging.
 
-A merge recursively follows only the fields a delta names, so unmentioned subtrees are never traversed. Work still scales with the containers it touches. Every recursively merged plain object whose result changes is shallow-copied across its own enumerable fields, changed ancestors included, so changing one field of a five-hundred-field object copies five hundred. Keyed reconciliation indexes every delta item, scans every base item, and builds a candidate list, so updating one item in a list of ten thousand costs O(list), not O(1). Unkeyed arrays and replacement contents are not traversed at all.
+A merge recursively follows only the fields a delta names, so unmentioned subtrees are never traversed. Work still scales with the containers it touches. Every recursively merged plain object whose result changes is shallow-copied across its own enumerable fields, changed ancestors included, so changing one field of a five-hundred-field object copies five hundred. Keyed reconciliation indexes every delta item, scans every base item, and builds a candidate list, so updating one item in a list of ten thousand costs O(list), not O(1). A complete list also indexes the base; both forms cost O(base + delta). Unkeyed arrays and replacement contents are not traversed at all.
 
-Config paths are trusted strings. Bad grammar and contradictory policies throw when the merger is created. A `keyBy` policy then affects a merge only when the delta at that path is an array: reconciliation validates every delta item, and every base item too when the base is an array, treating a non-array base as empty. A non-array delta bypasses reconciliation entirely and follows ordinary merge semantics, so an object there merges rather than reconciles. A typo such as `"order.itmes"` is valid syntax, so the real `order.items` stays unkeyed and quietly replaces wholesale.
+Config paths are trusted strings. Bad grammar and contradictory policies throw when the merger is created. At a `keyBy` path, an array delta patches the list and `{ $all: [...] }` declares it; both validate every delta item, and every base item too when the base is an array, treating a non-array base as empty. Any other plain object there throws, `{}` included. `DELETE`, and `DELETE_TOKEN` with `wireDeletes`, remove the field, `undefined` leaves it alone, and every other value, `null` and scalars included, replaces the list wholesale. A typo such as `"order.itmes"` is valid syntax, so the real `order.items` stays unkeyed and quietly replaces wholesale.
 
 Validating wire input is the caller's job. `keyfold` checks that the delta itself is a plain object, and during keyed-list reconciliation it performs limited protocol checks — item shape, identity presence, type and uniqueness, tombstone form, reserved values — and recursive object folds ignore unsafe keys, while replacement boundaries keep them as data. It does not validate your application schema and cannot make untrusted input trusted, so it is not a schema validator or a trust boundary. Validating a delta is also not the same as validating full state: deltas are partial and can carry tombstones or the wire token. `Delta<T>` prevents the in-memory `DELETE` symbol from deleting required fields, but that static protection cannot extend to `DELETE_TOKEN`: TypeScript cannot exclude one reserved literal from a general `string` field.
 
-`Delta<T>` cannot know which arrays are keyed. It admits `$delete` on object array items, then runtime policy decides whether that operator is meaningful. Likewise, the type cannot prove that a newly inserted keyed item or a wholesale replacement contains every field your application needs.
+`Delta<T>` cannot know which arrays are keyed. It admits `$delete` on object array items, then runtime policy decides whether that operator is meaningful. A merger whose options literally carry `keyBy` also takes `Delta<T, Atomic, true>`, which admits `{ $all: [...] }` at every array of object elements, unless the element type is wholly `Atomic` or a known opaque type. Like `$delete`, it cannot say which arrays are keyed or whether each entry is a plain item, so the runtime checks every entry; at an unkeyed path the runtime takes it as data and replaces the array with an object. That needs a static options type that requires `keyBy`: declare options with `satisfies MergeOptions` rather than a `: MergeOptions` annotation, which makes `keyBy` optional, or narrow dynamic ones and pass `{ ...opts, keyBy: opts.keyBy }`. A wrong path still type-checks. Likewise, the type cannot prove that a newly inserted keyed item or a wholesale replacement contains every field your application needs.
 
 Identity fields are the caller's central responsibility: they must remain stable and unique within each list. Two names are reserved in exchange: `$delete` cannot be a real field on keyed entities, and with `wireDeletes: true` the string `"@@keyfold/delete"` can no longer be stored at an interpreted object-field position, though it stays ordinary data inside a replacement or an unkeyed array. Field deletes over JSON also require both ends to speak that protocol; a third-party producer needs a translation layer.
 

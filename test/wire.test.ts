@@ -84,6 +84,17 @@ describe("wire deletes", () => {
     );
   });
 
+  test("a decoded complete list of bare identities keeps items and replays by reference", () => {
+    const merge = createMerger<State>({ keyBy: { items: "id" } });
+    const listed = { ...base, items: [{ id: "a" }, { id: "b" }] };
+    const parse = () => JSON.parse('{"items":{"$all":["b","a"]}}') as Delta<State>;
+    const once = merge(listed, parse());
+
+    expect(once.items).toEqual([listed.items[1], listed.items[0]]);
+    expect(once.items[0]).toBe(listed.items[1]);
+    expect(merge(once, parse())).toBe(once);
+  });
+
   test("cannot statically protect required string fields from the reserved token", () => {
     interface RequiredState {
       note: string;

@@ -27,34 +27,59 @@ export interface MergeOptions {
  * cannot know which arrays are keyed, so object array items admit tombstones;
  * merge-time validation applies the configured policy. Pass custom class and
  * opaque value types as `Atomic` so deltas require their complete value.
+ *
+ * `Keyed` admits `{ $all: [...] }` complete lists at every array of object
+ * elements, unless the element type is wholly `Atomic` or a known opaque type.
+ * Like `$delete`, it cannot say which arrays are keyed or whether each entry
+ * is a plain item, so the runtime checks every entry; at an unkeyed path it
+ * takes one as data and replaces the array with an object.
  */
-export type Delta<T, Atomic = never> = T extends Atomic
+export type Delta<T, Atomic = never, Keyed extends boolean = false> = T extends Atomic
   ? T
   : T extends readonly unknown[]
-    ? DeltaArray<T, Atomic>
+    ? DeltaArray<T, Atomic, Keyed>
     : IsKnownOpaque<T> extends true
       ? T
       : T extends object
-        ? DeltaObject<T, Atomic>
+        ? DeltaObject<T, Atomic, Keyed>
         : T;
 
-type DeltaArray<ArrayType extends readonly unknown[], Atomic> = ArrayType extends (infer Element)[]
-  ? DeltaItem<Element, Atomic>[]
-  : readonly DeltaItem<ArrayType[number], Atomic>[];
+type DeltaArray<ArrayType extends readonly unknown[], Atomic, Keyed extends boolean> =
+  | (ArrayType extends (infer Element)[]
+      ? DeltaItem<Element, Atomic, Keyed>[]
+      : readonly DeltaItem<ArrayType[number], Atomic, Keyed>[])
+  | (Keyed extends true ? CompleteList<ArrayType[number], Atomic> : never);
 
-type DeltaObject<T extends object, Atomic> = {
+// A direct entry removes by omission, so it never carries a tombstone; the
+// intersection also rejects one held in a variable, which excess-property
+// checks miss.
+type CompleteList<Element, Atomic> = [Element] extends [Atomic]
+  ? never
+  : IsKnownOpaque<Element> extends true
+    ? never
+    : [Element] extends [object]
+      ? {
+          readonly $all: readonly (
+            | (Delta<Element, Atomic, true> & { readonly $delete?: undefined })
+            | string
+            | number
+          )[];
+        }
+      : never;
+
+type DeltaObject<T extends object, Atomic, Keyed extends boolean> = {
   readonly [Key in keyof T]?:
-    | Delta<T[Key], Atomic>
+    | Delta<T[Key], Atomic, Keyed>
     | undefined
     | ({} extends Pick<T, Key> ? Delete : never);
 };
 
-type DeltaItem<Element, Atomic> = Element extends Atomic
+type DeltaItem<Element, Atomic, Keyed extends boolean> = Element extends Atomic
   ? Element
   : IsKnownOpaque<Element> extends true
     ? Element
     : Element extends object
-      ? Delta<Element, Atomic> & { readonly $delete?: true | undefined }
+      ? Delta<Element, Atomic, Keyed> & { readonly $delete?: true | undefined }
       : Element;
 
 /** Structurally distinctive built-ins that the runtime fold never enters. */

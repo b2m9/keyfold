@@ -1,7 +1,14 @@
 import fc from "fast-check";
 import { expect, test } from "vite-plus/test";
 import { createMerger, KeyfoldMergeError, type Delta } from "../../src/index.js";
-import { armedRun, deepFreeze, fuzz, fuzzCase, mergeOptions } from "./arbitraries.js";
+import {
+  armedRun,
+  deepFreeze,
+  fuzz,
+  fuzzCase,
+  mergeOptions,
+  type Derivation,
+} from "./arbitraries.js";
 import { createModel, difference, isPlain, ModelError } from "./model.js";
 
 type Tree = Record<PropertyKey, unknown>;
@@ -27,9 +34,10 @@ test("folds like the model over a sequence of deltas", () => {
 
       for (const step of steps) {
         const delta = deepFreeze(
-          step.json && isPlain(step.delta)
-            ? (JSON.parse(JSON.stringify(step.delta)) as unknown)
-            : step.delta,
+          (step.derived && derive(current, step.derived)) ??
+            (step.json && isPlain(step.delta)
+              ? (JSON.parse(JSON.stringify(step.delta)) as unknown)
+              : step.delta),
         ) as Delta<Tree>;
         const expected = outcome(() => model(current, delta));
         const actual = outcome(() => merge(current, delta));
@@ -54,3 +62,19 @@ test("folds like the model over a sequence of deltas", () => {
     fuzz,
   );
 });
+
+/** A complete list over the current items, or undefined unless they are all plain objects with an own `id`. */
+function derive(state: Tree, { ranks, value }: Derivation): unknown {
+  const items = state.items;
+  if (!Array.isArray(items) || !items.every((item) => isPlain(item) && Object.hasOwn(item, "id"))) {
+    return undefined;
+  }
+  const entries = (items as Tree[])
+    .map((item, index) => ({ id: item.id, rank: ranks[index % ranks.length]! }))
+    .filter(({ rank }) => rank[1] !== "drop")
+    .sort((x, y) => x.rank[0] - y.rank[0])
+    .map(({ id, rank: [, mode] }) =>
+      mode === "bare" ? id : mode === "stub" ? { id } : { id, a: value },
+    );
+  return { items: { $all: entries } };
+}
