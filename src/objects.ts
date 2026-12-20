@@ -1,6 +1,10 @@
 /** Keys a recursive merge must never follow. */
 export const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
+export function isUnsafeKey(key: PropertyKey): boolean {
+  return typeof key === "string" && UNSAFE_KEYS.has(key);
+}
+
 /**
  * True for records that are safe to recurse into. Class instances and
  * built-ins are opaque values: replacing them is both safer and less
@@ -30,7 +34,7 @@ export function enumerableOwnKeys(source: object): PropertyKey[] {
 export function mentionedValue(record: object, key: PropertyKey): unknown {
   // Unsafe keys are rejected before the read: a key the fold refuses to
   // follow must not be followed to classify the delta either.
-  if (typeof key === "string" && UNSAFE_KEYS.has(key)) return undefined;
+  if (isUnsafeKey(key)) return undefined;
   return Object.hasOwn(record, key) ? (record as Record<PropertyKey, unknown>)[key] : undefined;
 }
 

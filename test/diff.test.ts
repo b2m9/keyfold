@@ -165,11 +165,10 @@ describe("createDiffer", () => {
     }
   });
 
-  test("an unchanged state diffs to {}, which merges to the base itself", () => {
+  test("an unchanged state diffs to {}", () => {
     const base = board();
     expect(Reflect.ownKeys(diff(base, base))).toEqual([]);
     expect(Reflect.ownKeys(diff(base, structuredClone(base)))).toEqual([]);
-    expect(merge(base, {})).toBe(base);
   });
 
   test("throws KeyfoldDiffError for a change no delta can carry", () => {

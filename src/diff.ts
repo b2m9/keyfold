@@ -1,6 +1,6 @@
 import { KeyfoldDiffError } from "./errors.js";
-import { enumerableOwnKeys, isPlainObject, UNSAFE_KEYS } from "./objects.js";
-import { compileOptions, ITEM, type PolicyNode } from "./paths.js";
+import { enumerableOwnKeys, isPlainObject, isUnsafeKey } from "./objects.js";
+import { compileOptions, fieldPath, ITEM, type PolicyNode } from "./paths.js";
 import { indexList } from "./reconcile.js";
 import { DELETE, DELETE_TOKEN } from "./sentinels.js";
 import type { Delta, MergeOptions } from "./types.js";
@@ -101,10 +101,10 @@ function diffObject(
     // omitted, and an omitted field folds correctly whatever it holds.
     if (Object.is(baseValue, value)) continue;
 
-    const at = pathTo(path, key);
+    const at = fieldPath(path, key);
     // A merge never writes an unsafe key; it only copies one along with the
     // record that holds it.
-    if (isUnsafe(key)) {
+    if (isUnsafeKey(key)) {
       if (sameData(baseValue, value)) continue;
       throw new KeyfoldDiffError(`'${at}' changed, and a merge never writes that key`);
     }
@@ -121,9 +121,9 @@ function diffObject(
 
   for (const key of enumerableOwnKeys(base)) {
     if (base[key] === undefined || isPresent(next, key)) continue;
-    if (isUnsafe(key)) {
+    if (isUnsafeKey(key)) {
       throw new KeyfoldDiffError(
-        `'${pathTo(path, key)}' was removed, and a merge never deletes that key`,
+        `'${fieldPath(path, key)}' was removed, and a merge never deletes that key`,
       );
     }
     (delta ??= {})[key] = DELETE;
@@ -214,13 +214,4 @@ function isPresent(record: object, key: PropertyKey): boolean {
   return (
     Object.prototype.propertyIsEnumerable.call(record, key) && (record as Fields)[key] !== undefined
   );
-}
-
-function isUnsafe(key: PropertyKey): boolean {
-  return typeof key === "string" && UNSAFE_KEYS.has(key);
-}
-
-function pathTo(path: string, key: PropertyKey): string {
-  if (typeof key !== "string") return `${path}[${String(key)}]`;
-  return path === "" ? key : `${path}.${key}`;
 }

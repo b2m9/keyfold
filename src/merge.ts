@@ -1,6 +1,6 @@
 import { KeyfoldMergeError } from "./errors.js";
 import { copyPlainObject, enumerableOwnKeys, isPlainObject, mentionedValue } from "./objects.js";
-import { compileOptions, ITEM, type PolicyNode } from "./paths.js";
+import { compileOptions, fieldPath, ITEM, type PolicyNode } from "./paths.js";
 import { reconcile, reconcileAll, type FoldContext } from "./reconcile.js";
 import { DELETE, DELETE_TOKEN } from "./sentinels.js";
 import type { Delta, MergeOptions } from "./types.js";
@@ -127,13 +127,7 @@ function foldObject(
     // here: only keyed nodes carry it, and they never enter the object fold.
     const childPolicy = typeof key === "string" ? policy?.children?.get(key) : undefined;
     const baseValue = hasBase ? baseByKey[key] : undefined;
-    const folded = fold(
-      baseValue,
-      value,
-      childPolicy,
-      context,
-      typeof key === "string" ? (path === "" ? key : `${path}.${key}`) : `${path}[${String(key)}]`,
-    );
+    const folded = fold(baseValue, value, childPolicy, context, fieldPath(path, key));
     if (!Object.is(folded, baseValue)) {
       next ??= copyPlainObject(base) as Record<PropertyKey, unknown>;
       next[key] = folded;

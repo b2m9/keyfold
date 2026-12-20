@@ -18,6 +18,7 @@ import {
   jsonDelta,
   mergeOptions,
   policy,
+  setField,
   state,
   transition,
   validState,
@@ -25,11 +26,10 @@ import {
 import {
   childPath,
   createModel,
-  define,
   difference,
   isPlain,
-  judge,
   mentioned,
+  representable,
   sameData,
   sharingFault,
 } from "./fuzz/model.js";
@@ -189,7 +189,7 @@ describe("differ laws", () => {
           // A representable pair must diff. Which class names which fault is
           // pinned by the isolated faults below: a fault elsewhere in the tree
           // could excuse any class here.
-          if (judge(options, base).size === 0 && judge(options, next).size === 0) throw error;
+          if (representable(options, base) && representable(options, next)) throw error;
           if (error instanceof KeyfoldDiffError || error instanceof KeyfoldMergeError) return;
           throw error;
         }
@@ -232,8 +232,8 @@ describe("differ laws", () => {
         // faults land on the root instead.
         const atItem = inItem && !drawn.itemSwap;
         const withField = (key: string, value: unknown): Tree => {
-          if (!atItem) return withOwn(next, key, value);
-          return { ...next, items: [withOwn(list[0]!, key, value), ...list.slice(1)] };
+          if (!atItem) return setField(next, key, value);
+          return { ...next, items: [setField(list[0]!, key, value), ...list.slice(1)] };
         };
         const faulty: Record<(typeof faults)[number], [unknown, new (message: string) => Error]> = {
           root: [Object.assign(Object.create({ inherited: true }) as Tree, next), KeyfoldDiffError],
@@ -245,7 +245,7 @@ describe("differ laws", () => {
           "unsafe key": [withField(unsafeKey, 1), KeyfoldDiffError],
           duplicate: [{ ...next, items: [...list, deepCopy(list[0])] }, KeyfoldMergeError],
           $delete: [
-            { ...next, items: [withOwn(list[0]!, "$delete", true), ...list.slice(1)] },
+            { ...next, items: [setField(list[0]!, "$delete", true), ...list.slice(1)] },
             KeyfoldMergeError,
           ],
         };
@@ -263,13 +263,6 @@ const encode = (delta: unknown) =>
   JSON.stringify(delta, (_key, value: unknown) => (value === DELETE ? DELETE_TOKEN : value));
 const decode = (delta: unknown) => JSON.parse(encode(delta)) as Delta<Tree, never, true>;
 const jsonSafe = (value: unknown) => sameData(JSON.parse(JSON.stringify(value)), value);
-
-/** A copy of `record` with one own data field, unsafe names included. */
-function withOwn(record: Tree, key: string, value: unknown): Tree {
-  const copy = { ...record };
-  define(copy, key, value);
-  return copy;
-}
 
 /**
  * Asserts the round-trip law for one delta: it folds `base`, and any copy of

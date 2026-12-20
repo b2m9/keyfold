@@ -12,6 +12,12 @@ export interface PolicyNode {
   children?: Map<string, PolicyNode>;
 }
 
+/** The path of one field below `path`, as error messages name it. */
+export function fieldPath(path: string, key: PropertyKey): string {
+  if (typeof key !== "string") return `${path}[${String(key)}]`;
+  return path === "" ? key : `${path}.${key}`;
+}
+
 export interface CompiledOptions {
   root: PolicyNode;
   wireDeletes: boolean;

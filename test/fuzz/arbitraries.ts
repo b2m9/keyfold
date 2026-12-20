@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { DELETE, DELETE_TOKEN, type MergeOptions } from "../../src/index.js";
-import { childPath, define, isPlain, judge, ownKeys } from "./model.js";
+import { childPath, define, isPlain, ownKeys, representable } from "./model.js";
 
 type Fields = Record<PropertyKey, unknown>;
 
@@ -677,8 +677,7 @@ export function transition(policy: Policy): fc.Arbitrary<Transition> {
   const base = validState(policy)
     .map(normalize)
     .filter(
-      (tree) =>
-        Array.isArray(tree.items) && tree.items.length > 0 && judge(options, tree).size === 0,
+      (tree) => Array.isArray(tree.items) && tree.items.length > 0 && representable(options, tree),
     );
   const draw = fc.record({
     change: fc.constantFrom<Change>("edit", "drop", "move", "prepend", "append", "parts"),
@@ -735,12 +734,13 @@ export function transition(policy: Policy): fc.Arbitrary<Transition> {
   });
 }
 
-/** A copy of `record` with one field set, or removed for `ABSENT`, keeping its prototype. */
-function setField(record: Fields, key: string, value: unknown): Fields {
-  const copy = Object.assign(
-    Object.create(Object.getPrototypeOf(record) as object | null),
-    record,
-  ) as Fields;
+/**
+ * A copy of `record` with one own data field set, unsafe names included, or
+ * removed for `ABSENT`, keeping its prototype.
+ */
+export function setField(record: Fields, key: string, value: unknown): Fields {
+  const copy = Object.create(Object.getPrototypeOf(record) as object | null) as Fields;
+  for (const own of ownKeys(record)) define(copy, own, record[own]);
   if (value === ABSENT) delete copy[key];
   else define(copy, key, value);
   return copy;

@@ -246,56 +246,45 @@ export function sameData(a: unknown, b: unknown): boolean {
   );
 }
 
-/** Why a state is not representable: a keyed list a merge rejects, or a value no delta writes. */
-export type Fault = "list" | "inexpressible";
-
 /**
- * The README's representability, as the set of faults that break it. Policy
- * is looked up by own property only, so a path such as `toString` never
- * matches an inherited value.
+ * The README's representability: every keyed list is one a merge accepts as a
+ * base, and no interpreted field holds a value no delta writes. Policy is
+ * looked up by own property only, so a path such as `toString` never matches
+ * an inherited value.
  */
-export function judge(options: MergeOptions, tree: unknown): Set<Fault> {
+export function representable(options: MergeOptions, tree: unknown): boolean {
   const keyBy = options.keyBy ?? {};
   const replace = new Set(options.replace ?? []);
-  const faults = new Set<Fault>();
   const isDelete = (value: unknown) =>
     value === DELETE || (options.wireDeletes === true && value === DELETE_TOKEN);
 
-  const visit = (value: unknown, path: string | null): void => {
-    if (path !== null && replace.has(path)) return;
+  const visit = (value: unknown, path: string | null): boolean => {
+    if (path !== null && replace.has(path)) return true;
     const idField = path !== null && Object.hasOwn(keyBy, path) ? keyBy[path] : undefined;
     if (idField !== undefined) {
-      if (Array.isArray(value)) list(value, idField, `${path}[]`);
-      else if (isPlain(value)) faults.add("inexpressible");
-      return;
+      return Array.isArray(value) ? list(value, idField, `${path}[]`) : !isPlain(value);
     }
-    if (!isPlain(value)) return;
-    for (const key of ownKeys(value)) {
+    if (!isPlain(value)) return true;
+    return ownKeys(value).every((key) => {
       const field = value[key];
-      if (field === undefined) continue;
-      if (UNSAFE.has(key) || isDelete(field)) faults.add("inexpressible");
-      else visit(field, childPath(path, key));
-    }
+      if (field === undefined) return true;
+      return !UNSAFE.has(key) && !isDelete(field) && visit(field, childPath(path, key));
+    });
   };
-  const list = (items: unknown[], idField: string, itemPath: string) => {
+  const list = (items: unknown[], idField: string, itemPath: string): boolean => {
     const seen = new Set<unknown>();
     // Every slot is an item, so a hole is an invalid one.
-    for (const item of Array.from(items)) {
-      if (!isPlain(item)) {
-        faults.add("list");
-        continue;
-      }
+    return Array.from(items).every((item) => {
+      if (!isPlain(item)) return false;
       const id = mentionedField(item, idField);
-      if (!isIdentity(id) || isDelete(id) || seen.has(id)) faults.add("list");
-      if (mentionedField(item, "$delete") !== undefined) faults.add("list");
+      if (!isIdentity(id) || isDelete(id) || seen.has(id)) return false;
+      if (mentionedField(item, "$delete") !== undefined) return false;
       seen.add(id);
-      visit(item, itemPath);
-    }
+      return visit(item, itemPath);
+    });
   };
 
-  if (isPlain(tree)) visit(tree, "");
-  else faults.add("inexpressible");
-  return faults;
+  return isPlain(tree) && visit(tree, "");
 }
 
 /**
