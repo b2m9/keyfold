@@ -288,7 +288,7 @@ export function representable(options: MergeOptions, tree: unknown): boolean {
 }
 
 /**
- * The first way the README's sharing law fails, or undefined: wherever `next`
+ * The first way the README's sharing guarantee fails, or undefined: wherever `next`
  * holds the same data as `base`, the merged `result` holds `base`'s value by
  * reference, at object fields, at keyed items matched by identity, and at
  * replacements as a whole.
