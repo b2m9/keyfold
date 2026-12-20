@@ -143,18 +143,25 @@ function diffList(
   const nextById = indexList(next, identityField, wireDeletes, path, "next");
   // A merge folds a list onto a missing or wrong-shaped value as onto an
   // empty one, so every item is an insert.
-  const baseList: readonly unknown[] = Array.isArray(base) ? base : [];
-  const baseById = indexList(baseList, identityField, wireDeletes, path, "base");
+  const baseById = indexList(
+    Array.isArray(base) ? base : [],
+    identityField,
+    wireDeletes,
+    path,
+    "base",
+  );
 
-  // A patch list keeps every base item in place and only appends, so it can
-  // reach `next` only when the base is a prefix of it by identity.
-  let prefix = next.length >= baseList.length;
-  let position = 0;
+  // A patch list replays the base's survivors in their own order and then
+  // appends, so it can reach `next` only when the base's identity sequence
+  // opens next's.
+  const baseIds = baseById.keys();
+  let prefix = nextById.size >= baseById.size;
   const entries: unknown[] = [];
   for (const [id, item] of nextById) {
+    const kept = baseIds.next();
+    if (!kept.done && kept.value !== id) prefix = false;
+
     const baseItem = baseById.get(id);
-    if (position < baseList.length && baseItem !== baseList[position]) prefix = false;
-    position += 1;
 
     const change = diff(baseItem, item, itemPolicy, wireDeletes, `${path}[]`);
     if (change === undefined) {

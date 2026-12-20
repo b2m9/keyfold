@@ -129,7 +129,7 @@ A delta is correct only against the data it was diffed from, so the recipient mu
 
 The delta mentions only what changed:
 
-- Positions whose data did not change are unmentioned, so `diff(state, structuredClone(state))` is `{}`.
+- Positions whose data did not change are unmentioned, so diffing a state against a deep copy of its plain data yields `{}`. A cloned `Date` or other opaque leaf is a new value and is sent.
 - Objects are diffed field by field, and a removed field becomes `DELETE`. An empty object or list that must appear is sent as `{}` or `[]`.
 - Changed scalars and non-plain values are sent by reference, and so are unkeyed arrays and `replace` values, whole, when their data changed.
 - A keyed list that only updates items and appends new ones becomes a patch list of just those entries. Any other change, such as a removed item, a move, or an insert before an existing item, becomes `{ $all: [...] }`, with a bare identity for every unchanged item, and a clear is `{ $all: [] }`. The differ never emits a tombstone. Under item swap (`replace: ["list[]"]`), a changed item is sent whole, by reference.
@@ -212,14 +212,14 @@ Creates a reusable `(base: T, next: T) => Delta<T, Atomic>` function with no hel
 
 The return type splits on a static `keyBy`, as the merger's delta type does, but it widens rather than narrows. Only options whose static type rules `keyBy` out, such as none or `{ wireDeletes: true }`, return `Delta<T, Atomic>`. Every other options value may emit complete lists and returns `Delta<T, Atomic, true>`, including one annotated `: MergeOptions`. Declare options once with `satisfies MergeOptions` and pass them to both factories.
 
-`Delta<T>` approximates what a merge accepts; it does not describe exactly what a differ emits. Reading a delta's fields through its type is sound only when:
+A differ's delta always folds correctly at runtime. Reading its fields through `Delta<T>` is reliable only where the delta type describes what the differ emits, and it does not always. Examples:
 
-- field shapes are stable and every field that can disappear is optional. A discriminated union that switches variant emits `DELETE` for the old variant's fields, and so does a required `x: T | undefined` that becomes `undefined`, though the type admits neither;
-- keyed arrays have a plain object element type. A mixed element union such as `({ id: string } | null)[]` admits no `$all` in the type, yet the runtime emits one;
-- `Atomic` is declared accurately;
-- `keyBy` is visible in the options' static type. A variable typed `{ wireDeletes: boolean }` can still carry a `keyBy` by structural assignment.
+- a field that can disappear but is typed required, including a variant's fields when a discriminated union switches variant and a required `x: T | undefined` that becomes `undefined` (the differ emits `DELETE`);
+- a keyed array whose element type is not a plain object type, such as `({ id } | null)[]` (the differ may emit `$all`);
+- a structurally opaque type: a plain record whose type matches the built-in `Error` shape (`name`, `message`, optional `stack` and `cause`) is whole in `Delta<T>`, but the differ recurses into it and emits only changed fields;
+- a `keyBy` hidden from the options' static type.
 
-Passing the delta to a merger with the same options is always supported.
+Passing the delta to a merger built from the same options always works at runtime. It type-checks when both options values carry `keyBy` in their static type, or both lack it, as with `satisfies MergeOptions`; a widened `MergeOptions` pair does not.
 
 ### Deletes
 
@@ -261,7 +261,7 @@ complete list `{ $all: [] }`.
 
 `createMerger` and `createDiffer` throw `KeyfoldConfigError` for malformed or contradictory options. A merger throws `KeyfoldMergeError` for a delta that is not a plain object and for the keyed-list protocol violations it detects, such as invalid or duplicate identities, malformed tombstones, reserved values, a plain object other than `{ $all: [...] }` at a keyed path, and complete-list entries that are invalid, duplicated, carry `$delete`, or keep an identity the base lacks. Other out-of-contract input is not necessarily detected, and some of it throws natively instead — a cycle the fold recurses through raises `RangeError`. A throw never leaves a partially merged tree behind.
 
-A differ throws `KeyfoldDiffError` when it cannot encode `next` as a delta: `next` is not a plain object, or it holds a changed value no delta can carry. That is a plain object at a keyed path, `DELETE` (or `DELETE_TOKEN` with `wireDeletes`) at an object field the fold interprets, or an unsafe key that was added, removed or changed. Fall back to sending a snapshot. An unchanged value is omitted, so it never throws. A differ also throws `KeyfoldMergeError` for a keyed list it reads, in `base` or `next`, that a merge would reject as a base, with the same check and message, labelled `base` or `next`. Like the merger, it checks only what it reads, so a corrupt list both states share by reference passes.
+A differ throws `KeyfoldDiffError` when it cannot encode `next` as a delta: `next` is not a plain object, or it holds a changed value no delta can carry. That is a plain object at a keyed path, `DELETE` (or `DELETE_TOKEN` with `wireDeletes`) at an object field the fold interprets, or an unsafe key that was added, removed or changed. Fall back to sending a snapshot. An unchanged value is omitted, so it never throws. A differ also throws `KeyfoldMergeError` for a keyed list it reads, in `base` or `next`, that a merge would reject as a base, with the same check and message as a merge. Messages that name an item say `base` or `next`. Like the merger, it checks only what it reads, so a corrupt list both states share by reference passes.
 
 All three classes are exported for `instanceof` matching.
 
@@ -292,7 +292,7 @@ All configuration is validated when the merger is created: bad grammar, reserved
 - A merge that changes nothing returns the base reference. Merged values count as unchanged when the recursive fold produces no change; wholesale replacements count as unchanged when `Object.is(base, delta)`, which for objects and arrays means the very same reference.
 - A differ inverts the fold. Fix the options, `merge = createMerger(options)` and `diff = createDiffer(options)`. For representable `base` and `next`, `diff(base, next)` returns a delta `d`, and `merge(b, d)` holds the same data as `next` for any `b` that holds the same data as `base`. Wherever `next` holds the same data as `base`, `merge(base, d)` holds `base`'s value by reference: at an object field, at a keyed item matched by identity, and at a replacement as a whole. With `wireDeletes` and JSON-safe states, both hold for the delta decoded from its JSON encoding too. The terms:
   - Two values hold the **same data** when they are equal under `Object.is`, arrays of equal length with the same data at each index, or plain records whose own enumerable fields that do not hold `undefined` match by key and hold the same data. A non-plain object holds the same data only as itself. This is looser than strict deep equality: `{ a: undefined }` and `{}` hold the same data, inside a replaced value too.
-  - A state is **representable** when it is a finite tree of plain records and dense arrays whose root is a plain object; every keyed path holds a list a merge accepts as a base, or a value that is neither an array nor a plain object; and no object field the fold interprets holds `DELETE` (or `DELETE_TOKEN` with `wireDeletes`) or is named `__proto__`, `constructor` or `prototype`.
+  - A state is **representable** when it is ordinary data (see Guardrails: plain records and plain arrays) whose root is a plain object; every keyed path holds a list a merge accepts as a base, or a value that is neither an array nor a plain object; and no object field the fold interprets holds `DELETE` (or `DELETE_TOKEN` with `wireDeletes`) or is named `__proto__`, `constructor` or `prototype`.
 
   Prototypes are not carried: a record in `next` arrives with whatever prototype the merge gives its container. Outside representable states the differ throws `KeyfoldDiffError` or `KeyfoldMergeError` for what it detects, and nothing more is promised.
 
@@ -318,7 +318,7 @@ A differ reads only where `base` and `next` differ by reference, never a subtree
 
 Identity fields are the caller's central responsibility: they must remain stable and unique within each list. Two names are reserved in exchange: `$delete` cannot be a real field on keyed entities, and with `wireDeletes: true` the string `"@@keyfold/delete"` can no longer be stored at an interpreted object-field position, though it stays ordinary data inside a replacement or an unkeyed array. Field deletes over JSON also require both ends to speak that protocol; a third-party producer needs a translation layer.
 
-Inputs are assumed to be finite, JSON-shaped trees. A cycle the fold recurses through overflows the call stack, and `keyfold` spends no cycles detecting one. A cycle it never recurses through is simply data: one in a branch the delta leaves unmentioned, or inside a value taken verbatim, passes through untouched.
+Inputs are assumed to be finite, JSON-shaped trees of plain records and plain arrays (no subclasses, holes, or own properties beyond indices). A cycle the fold recurses through overflows the call stack, and `keyfold` spends no cycles detecting one. A cycle it never recurses through is simply data: one in a branch the delta leaves unmentioned, or inside a value taken verbatim, passes through untouched.
 
 Inputs are also assumed to come from one JavaScript realm. A plain object is one carrying this realm's `Object.prototype`, or none at all; a record built in a `vm` context or an iframe carries that realm's `Object.prototype` instead, so `keyfold` reads it as an opaque value: at a field it replaces wholesale, dropping the fields the delta leaves unmentioned, and as the delta itself it throws `KeyfoldMergeError`. No test reliably separates such a record from a class instance, because every available signal is either realm-scoped or writable by the object's author. Pass foreign data through `structuredClone` to bring it into the receiving realm before merging.
 
