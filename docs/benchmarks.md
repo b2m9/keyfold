@@ -164,15 +164,18 @@ step and left its input values unchanged.
 
 ### Bundle size
 
-_1a94245, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, 2026-12-19_
+_a06771d, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, 2026-12-20_
 
 Minified, and minified plus gzip level 9, of each contender's tree-shaken
 entry point, bundled for the browser by Rolldown (`size.ts`). keyfold is
-bundled from its shipped `dist`.
+bundled from its shipped `dist`. On `origin/main` (`0ac4fad`), measured the same
+way, `createMerger` is 7.08 KiB and 2.63 KiB; the extracted `indexList` accounts
+for the difference.
 
 | entry point                             |       min |   min+gz |
 | --------------------------------------- | --------: | -------: |
-| keyfold createMerger                    |  5.95 KiB | 2.32 KiB |
+| keyfold createMerger                    |  7.14 KiB | 2.66 KiB |
+| keyfold createDiffer                    |  6.26 KiB | 2.40 KiB |
 | spread reducer (hand-written)           |  0.45 KiB | 0.29 KiB |
 | immer produce                           | 10.50 KiB | 4.12 KiB |
 | immer applyPatches + enablePatches      | 13.83 KiB | 5.23 KiB |
@@ -228,6 +231,38 @@ _165d7cd, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 1.3, 2026-12-19
 The W1 and W4 cost against v0.2.0 does not come from the copy: against
 `origin/main` they are at 1.001 and 1.003. It predates this change.
 
+The `indexList` extraction that `createDiffer` shares with `reconcileAll`,
+against `origin/main` before it, with the compare-only W6 exercising
+`reconcileAll` directly:
+
+_8be1285, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 1.6, 2026-12-20; baseline `origin/main` (`0ac4fad`); 6 rounds of 500 ms_
+
+| workload                   | median ratio |       range | speed-up | verdict |
+| -------------------------- | -----------: | ----------: | -------: | ------- |
+| W1 update 1 of 10k         |        0.979 | 0.967–0.986 |    1.02× | ok      |
+| W2 +10 −10 ~50 of 10k      |        0.973 | 0.958–0.993 |    1.03× | ok      |
+| W3 deep config, 3 leaves   |        1.006 | 0.976–1.018 |    0.99× | ok      |
+| W4 no-op (restated values) |        1.000 | 0.992–1.010 |    1.00× | ok      |
+| W5 1000-frame stream       |        0.999 | 0.991–1.006 |    1.00× | ok      |
+| W6 complete list over 10k  |        1.004 | 0.970–1.040 |    1.00× | ok      |
+
+Control, the same build against a copy of itself:
+
+_8be1285, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, load 1.7, 2026-12-20; baseline a copy of the same build; 6 rounds of 500 ms_
+
+| workload                   | median ratio |       range | speed-up | verdict |
+| -------------------------- | -----------: | ----------: | -------: | ------- |
+| W1 update 1 of 10k         |        0.985 | 0.966–0.989 |    1.02× | ok      |
+| W2 +10 −10 ~50 of 10k      |        1.006 | 0.987–1.021 |    0.99× | ok      |
+| W3 deep config, 3 leaves   |        0.990 | 0.983–1.013 |    1.01× | ok      |
+| W4 no-op (restated values) |        1.002 | 0.999–1.025 |    1.00× | ok      |
+| W5 1000-frame stream       |        1.002 | 0.994–1.007 |    1.00× | ok      |
+| W6 complete list over 10k  |        0.990 | 0.975–1.010 |    1.01× | ok      |
+
+Every median sits inside the control's spread, so the extraction costs
+nothing measurable. The merge path is the same in `a06771d`, which changes only
+the differ.
+
 ## Wins
 
 - **Keyed lists against the draft libraries.** On the 10,000-item list
@@ -246,7 +281,7 @@ The W1 and W4 cost against v0.2.0 does not come from the copy: against
 - **Expressiveness.** lodash cannot insert or remove by identity at all,
   merge patch has to ship the whole 10,000-item list, and JSON Patch needs the
   producer to know the client's indices.
-- **Size.** About half of Immer and a quarter of Mutative.
+- **Size.** About two thirds of Immer and a third of Mutative.
 
 ## Losses
 
@@ -268,4 +303,4 @@ The W1 and W4 cost against v0.2.0 does not come from the copy: against
   W2's removals.
 - **keyfold is not the smallest.** The hand-written reducer (0.29 KiB),
   `replaceEqualDeep` (0.49 KiB) and json-merge-patch (0.58 KiB) are a fraction
-  of keyfold's 2.32 KiB.
+  of keyfold's 2.66 KiB.
