@@ -219,6 +219,15 @@ describe("createDiffer", () => {
     expect(() => diff(duplicated, base)).toThrow(KeyfoldMergeError);
   });
 
+  test("throws KeyfoldMergeError for an identity that cannot describe itself", () => {
+    const base = board();
+    for (const id of [Object.create(null), JSON.parse('{"toString":0}')]) {
+      const invalid = withRows(base, { id, title: "X" } as unknown as Row);
+      expect(() => diff(base, invalid)).toThrow(KeyfoldMergeError);
+      expect(() => diff(invalid, base)).toThrow(KeyfoldMergeError);
+    }
+  });
+
   test("never reads a value both states share by reference", () => {
     const trap = {
       get boom(): never {

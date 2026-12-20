@@ -500,6 +500,8 @@ describe("ambiguity and failure safety", () => {
     ["Infinity identity", [{ id: Infinity }]],
     ["-Infinity identity", [{ id: -Infinity }]],
     ["object identity", [{ id: {} }]],
+    ["null-prototype identity", [{ id: Object.create(null) }]],
+    ["identity with a non-callable toString", [{ id: { toString: 0 } }]],
     ["duplicate delta identity", [{ id: "a" }, { id: "a" }]],
     [
       "tombstone then patch",
@@ -511,12 +513,28 @@ describe("ambiguity and failure safety", () => {
     ["mixed tombstone", [{ id: "a", $delete: true, quantity: 2 }]],
     ["mixed tombstone with symbol-keyed field", [{ id: "a", $delete: true, [Symbol("patch")]: 2 }]],
     ["non-true tombstone", [{ id: "a", $delete: false }]],
+    ["tombstone marker with a non-callable toString", [{ id: "a", $delete: { toString: 0 } }]],
   ])("throws for %s without mutating base", (_case, items) => {
     const base = state();
     const snapshot = structuredClone(base);
 
     expect(() => merge(base, { items } as unknown as Delta<State>)).toThrow(KeyfoldMergeError);
     expect(base).toEqual(snapshot);
+  });
+
+  test("describes a rejected identity without running its code", () => {
+    let coercions = 0;
+    const id = {
+      [Symbol.toPrimitive]: () => {
+        coercions += 1;
+        return "a";
+      },
+    };
+
+    expect(() => merge(state(), { items: [{ id }] } as unknown as Delta<State>)).toThrow(
+      KeyfoldMergeError,
+    );
+    expect(coercions).toBe(0);
   });
 
   test.each([-0, Infinity, -Infinity])(

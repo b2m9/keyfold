@@ -270,7 +270,21 @@ function isTombstone(item: Record<string, unknown>, identityField: string, path:
   return true;
 }
 
+// Rejected values reach here, so the rendering branches on typeof alone and
+// never runs code the value owns, which could throw in place of the error.
 function show(value: unknown): string {
-  if (typeof value === "string") return `'${value}'`;
-  return Object.is(value, -0) ? "-0" : String(value);
+  switch (typeof value) {
+    case "string":
+      return `'${value}'`;
+    case "number":
+      return Object.is(value, -0) ? "-0" : String(value);
+    case "bigint":
+      return `${value}n`;
+    case "object":
+      return value === null ? "null" : "object";
+    case "function":
+      return "function";
+    default:
+      return String(value);
+  }
 }
