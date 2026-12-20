@@ -196,7 +196,8 @@ type IsSeenOne<T, Seen> = Seen extends unknown
 
 /**
  * Declared fields every possible item holds as a required string or number:
- * the merge throws on an item without its identity.
+ * the merge throws on an item without its identity. It resolves through
+ * `infer` so that an error lists the candidate fields, not this alias's name.
  */
 type IdentityField<Item> = {
   [Key in DeclaredKey<Item>]-?: Key extends Unaddressable | "$delete"
@@ -204,7 +205,9 @@ type IdentityField<Item> = {
     : [Item] extends [Record<Key, string | number>]
       ? Key
       : never;
-}[DeclaredKey<Item>];
+}[DeclaredKey<Item>] extends infer Field
+  ? Field
+  : never;
 
 // An index signature, template patterns included, is not a field every item
 // holds, and would swallow the declared keys of an open record.
