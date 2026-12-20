@@ -42,22 +42,30 @@ may affect performance; the method is in `docs/benchmarks.md`.
 - **Keyed lists have stable order.** Match string and finite-number
   identities without coercion. `-0`, `NaN`, infinities, and other
   non-string, non-number identities throw `KeyfoldMergeError`, since matching,
-  the scalar write, and JSON must agree on every identity. Retain surviving
-  base order and append new items in delta order. Missing or duplicate
-  identities throw.
+  the scalar write, and JSON must agree on every identity. A patch list keeps
+  surviving base order and appends inserts in delta order; `{ $all }` declares
+  membership and order, removes by omission, and is the only plain object
+  allowed at a keyed path. Only the complete form indexes the base; a patch
+  list keeps its single base scan. Missing and duplicate identities throw, and
+  so does a bare identity the base lacks.
 - **Deletes remain explicit and scoped.** `undefined` means unmentioned at
   every interpreted position, keyed items and tombstones included, `DELETE`
   removes an optional field, `DELETE_TOKEN` is interpreted only at object-field
-  positions when `wireDeletes` is enabled, and `$delete` is only a keyed-item
-  tombstone. Operators outside interpreted positions are data.
+  positions when `wireDeletes` is enabled, and `$delete` is only a patch-list
+  tombstone; on a direct `$all` entry it throws, since omission is the delete.
+  At a keyed path, `DELETE` and the token remove the list field like any
+  other.
+  Operators outside interpreted positions are data.
 - **Policies compile once.** Reject malformed, contradictory, or unreachable
   path policy when the merger is created. A keyed-list item edge is entered
   only through reconciliation.
 - **An empty container is data; a missed operator is not.** An empty object or
-  keyed list ensures its field exists, at every position. An operator that
+  keyed list ensures its field exists, at every position; at a keyed path only
+  `{ $all }` is a plain object, so `{}` throws there. An operator that
   finds nothing to do collapses to the base reference and never conjures a
-  container. Emptiness counts the fields the fold interprets, so a JSON-safe
-  delta means the same thing in memory as it does after a round trip.
+  container. `{ $all: [] }` is data: it always leaves an empty list.
+  Emptiness counts the fields the fold interprets, so a JSON-safe delta means
+  the same thing in memory as it does after a round trip.
 - **Unsafe keys are never followed.** Recursive object folds ignore
   `__proto__`, `constructor`, and `prototype` from deltas, including when
   deciding whether a container is empty. Never read one to reach that decision.
@@ -65,8 +73,9 @@ may affect performance; the method is in `docs/benchmarks.md`.
   full-state traversal. Cost still scales with the containers touched: a
   recursively merged plain object whose result changes is shallow-copied
   across its own enumerable fields, and keyed reconciliation indexes every
-  delta item, scans every base item, and builds a candidate list. Both are
-  deliberate; neither may grow into a state walk.
+  delta item, scans every base item, and builds a candidate list; the complete
+  form also indexes the base. Both are deliberate; neither may grow into a
+  state walk.
 
 ## Design principles
 

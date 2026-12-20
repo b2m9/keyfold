@@ -355,14 +355,4 @@ describe("trusted config paths", () => {
     const merge = createMerger<Record<string, unknown>>({ keyBy: { items: "id" } });
     expect(() => merge({ items: [1, 2] }, { items: [3] })).toThrow(/not an object/);
   });
-
-  test("a literal data key named [] never inherits list-item policy", () => {
-    const merge = createMerger<Record<string, unknown>>({
-      keyBy: { list: "id" },
-      replace: ["list[]"],
-    });
-    const next = merge({ list: { "[]": { keep: 1, other: 2 } } }, { list: { "[]": { keep: 9 } } });
-
-    expect(next.list).toEqual({ "[]": { keep: 9, other: 2 } });
-  });
 });
