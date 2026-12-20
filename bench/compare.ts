@@ -36,8 +36,9 @@ const foldsAll = (() => {
       keyBy: { items: "id" },
     });
     return Array.isArray(merge({ items: [{ id: 1 }] }, { items: { $all: [] } }).items);
-  } catch {
-    return false;
+  } catch (error) {
+    if (error instanceof baselineModule.KeyfoldMergeError) return false;
+    throw error;
   }
 })();
 const pair = {

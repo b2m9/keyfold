@@ -205,11 +205,11 @@ describe("createDiffer", () => {
     expect(diffTree({ a: 1 }, { a: DELETE_TOKEN })).toEqual({ a: DELETE_TOKEN });
   });
 
-  test("the wire token inside an unkeyed array round-trips as data", () => {
-    const base = board();
-    const next = { ...base, tags: [DELETE_TOKEN] };
-    const delta = decode(createDiffer<Board>(wire)(base, next));
-    expect(createMerger<Board>(wire)(base, delta).tags).toEqual([DELETE_TOKEN]);
+  test("the wire token inside an unkeyed array or a replacement round-trips as data", () => {
+    const base: Tree = { tags: ["a"], blob: { raw: [1] } };
+    const next: Tree = { tags: [DELETE_TOKEN], blob: { raw: DELETE_TOKEN } };
+    const delta = decode(createDiffer<Tree>(wire)(base, next));
+    expect(createMerger<Tree>(wire)(base, delta)).toEqual(next);
   });
 
   test("throws KeyfoldMergeError for a keyed list a merge would reject", () => {

@@ -131,18 +131,20 @@ The delta mentions only what changed:
 
 - Positions whose data did not change are unmentioned, so diffing a state against a deep copy of its plain data yields `{}`. A cloned `Date` or other opaque leaf is a new value and is sent.
 - Objects are diffed field by field, and a removed field becomes `DELETE`. An empty object or list that must appear is sent as `{}` or `[]`.
-- Changed scalars and non-plain values are sent by reference, and so are unkeyed arrays and `replace` values, whole, when their data changed.
+- A changed scalar is sent as is. Non-plain values, unkeyed arrays and `replace` values are sent whole, by reference, when their data changed.
 - A keyed list that only updates items and appends new ones becomes a patch list of just those entries. Any other change, such as a removed item, a move, or an insert before an existing item, becomes `{ $all: [...] }`, with a bare identity for every unchanged item, and a clear is `{ $all: [] }`. The differ never emits a tombstone. Under item swap (`replace: ["list[]"]`), a changed item is sent whole, by reference.
 
 For JSON, enable `wireDeletes` on both ends and encode `DELETE` as the token:
 
 ```ts
+import { DELETE, DELETE_TOKEN } from "@b2m9/keyfold";
+
 const frame = JSON.stringify(diff(lastSent, current), (_key, value) =>
   value === DELETE ? DELETE_TOKEN : value,
 );
 ```
 
-The decoded delta keeps every guarantee when both states are JSON-safe: plain records, dense arrays, strings, booleans, `null`, and finite numbers other than `-0`. JSON writes `-0` as `0` and non-finite numbers as `null`, so a delta that carries them changes in transit.
+The decoded delta keeps every guarantee when both states are representable (see Semantics) and JSON-safe: plain records, dense arrays, strings, booleans, `null`, and finite numbers other than `-0`. JSON writes `-0` as `0` and non-finite numbers as `null`, so a delta that carries them changes in transit.
 
 The differ reads only where `base` and `next` differ by reference. Diffing a reducer's output, which shares its untouched subtrees, costs only the changed region; diffing against a separately decoded snapshot shares nothing, so in the worst case it reads the whole state, as `replaceEqualDeep` does. A keyed list that lost or moved an item costs one `$all` entry per item it keeps: removing one row from 10,000 sends 9,999 bare identities.
 
@@ -215,7 +217,7 @@ The return type splits on a static `keyBy`, as the merger's delta type does, but
 A differ's delta always folds correctly at runtime. Reading its fields through `Delta<T>` is reliable only where the delta type describes what the differ emits, and it does not always. Examples:
 
 - a field that can disappear but is typed required, including a variant's fields when a discriminated union switches variant and a required `x: T | undefined` that becomes `undefined` (the differ emits `DELETE`);
-- a keyed array whose element type is not a plain object type, such as `({ id } | null)[]` (the differ may emit `$all`);
+- a keyed array whose element type is not a plain object type, such as `({ id: string } | null)[]` (the differ may emit `$all`);
 - a structurally opaque type: a plain record whose type matches the built-in `Error` shape (`name`, `message`, optional `stack` and `cause`) is whole in `Delta<T>`, but the differ recurses into it and emits only changed fields;
 - a `keyBy` hidden from the options' static type.
 
@@ -261,7 +263,7 @@ complete list `{ $all: [] }`.
 
 `createMerger` and `createDiffer` throw `KeyfoldConfigError` for malformed or contradictory options. A merger throws `KeyfoldMergeError` for a delta that is not a plain object and for the keyed-list protocol violations it detects, such as invalid or duplicate identities, malformed tombstones, reserved values, a plain object other than `{ $all: [...] }` at a keyed path, and complete-list entries that are invalid, duplicated, carry `$delete`, or keep an identity the base lacks. Other out-of-contract input is not necessarily detected, and some of it throws natively instead — a cycle the fold recurses through raises `RangeError`. A throw never leaves a partially merged tree behind.
 
-A differ throws `KeyfoldDiffError` when it cannot encode `next` as a delta: `next` is not a plain object, or it holds a changed value no delta can carry. That is a plain object at a keyed path, `DELETE` (or `DELETE_TOKEN` with `wireDeletes`) at an object field the fold interprets, or an unsafe key that was added, removed or changed. Fall back to sending a snapshot. An unchanged value is omitted, so it never throws. A differ also throws `KeyfoldMergeError` for a keyed list it reads, in `base` or `next`, that a merge would reject as a base, with the same check and message as a merge. Messages that name an item say `base` or `next`. Like the merger, it checks only what it reads, so a corrupt list both states share by reference passes.
+A differ throws `KeyfoldDiffError` when it cannot encode `next` as a delta: `next` is not a plain object, or it holds a changed value no delta can carry. That is a plain object at a keyed path or, at an object field the fold interprets, `DELETE` (or `DELETE_TOKEN` with `wireDeletes`) or an unsafe key that was added, removed or changed. Inside a replacement or an unkeyed array, both are data. Fall back to sending a snapshot. An unchanged value is omitted, so it never throws. A differ also throws `KeyfoldMergeError` for a keyed list it reads, in `base` or `next`, that a merge would reject as a base, with the same check and message as a merge. Messages that name an item say `base` or `next`. Like the merger, it checks only what it reads, so a corrupt list both states share by reference passes.
 
 All three classes are exported for `instanceof` matching.
 
