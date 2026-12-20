@@ -101,7 +101,8 @@ or RFC 7396 implementation.
   do not claim static guarantees for path strings, keyed-array policy, parsed
   wire data, or complete inserted items.
 - Preserve focused regression tests at semantic boundaries, and extend the
-  invariant tests when a change affects the whole library.
+  invariant tests when a change affects a guarantee that holds across the
+  library.
 - A semantic change updates the reference model and its generators with the
   code.
 
