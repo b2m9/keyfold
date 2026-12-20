@@ -1,9 +1,16 @@
 import fc from "fast-check";
 import { expect, test } from "vite-plus/test";
-import { createMerger, KeyfoldMergeError, type Delta } from "../../src/index.js";
+import {
+  createDiffer,
+  createMerger,
+  KeyfoldDiffError,
+  KeyfoldMergeError,
+  type Delta,
+} from "../../src/index.js";
 import {
   armedRun,
   deepFreeze,
+  evolve,
   fuzz,
   fuzzCase,
   mergeOptions,
@@ -27,14 +34,30 @@ test("folds like the model over a sequence of deltas", () => {
     fc.property(fuzzCase, ({ policy, state, steps }) => {
       const options = mergeOptions(policy);
       const merge = createMerger<Tree>(options);
+      const diff = createDiffer<Tree>(options);
       const model = createModel(options);
       // Every input stays frozen, so a write by the fold throws, including a
       // partial write before a rejection, and earlier states stay checked.
       let current = deepFreeze(state);
 
       for (const step of steps) {
+        let derivedDelta: unknown;
+        if (step.toward) {
+          // A differ delta toward an adversarial target. Only a keyfold error
+          // skips the step: anything else is a differ bug.
+          try {
+            derivedDelta = diff(
+              current,
+              evolve(options, step.toward.g, current, step.toward.other) as Tree,
+            );
+          } catch (error) {
+            if (error instanceof KeyfoldDiffError || error instanceof KeyfoldMergeError) continue;
+            throw error;
+          }
+        }
         const delta = deepFreeze(
-          (step.derived && derive(current, step.derived)) ??
+          derivedDelta ??
+            (step.derived && derive(current, step.derived)) ??
             (step.json && isPlain(step.delta)
               ? (JSON.parse(JSON.stringify(step.delta)) as unknown)
               : step.delta),

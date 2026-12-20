@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { createMerger } from "@b2m9/keyfold";
 import { environment, keyfoldAdapter, positive, timeOps, trajectory, verify } from "./measure.ts";
-import { workloads } from "./workloads.ts";
+import { completeLists, workloads } from "./workloads.ts";
 
 const LIMIT = 1.1;
 
@@ -38,8 +38,8 @@ const median = (sorted: readonly number[]) => {
 };
 
 const rows: string[] = [];
-for (const w of workloads) {
-  const expected = trajectory(w);
+for (const w of [...workloads, ...completeLists]) {
+  const expected = w.expected?.() ?? trajectory(w);
   const steps = Object.entries(pair).map(([name, adapt]) => {
     const step = adapt(w);
     verify(name, w, step, expected);

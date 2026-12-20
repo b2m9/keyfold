@@ -63,6 +63,11 @@ the timed region.
   widget updates (a third of them replace a 20-point series), 20% heartbeats
   that change nothing, 10% alert inserts and 10% alert removals. One op is the
   whole stream.
+- **W6** the W1 list declared whole by one `{ $all }`: 10 inserts and the last
+  10 items move to the front, 50 entries patch one field, 10 items are omitted,
+  and every other entry is a bare identity. The hand-written reducer cannot
+  run a complete list, so W6 verifies against an explicit expected state and
+  only `compare.ts` times it.
 
 ### What the checks mean
 

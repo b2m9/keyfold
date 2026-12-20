@@ -1,5 +1,6 @@
 import fc from "fast-check";
 import { DELETE, DELETE_TOKEN, type MergeOptions } from "../../src/index.js";
+import { childPath, define, isPlain, judge, ownKeys } from "./model.js";
 
 type Fields = Record<PropertyKey, unknown>;
 
@@ -554,6 +555,197 @@ export function jsonDelta(policy: Policy): fc.Arbitrary<unknown> {
   return deltaFor(false, policy);
 }
 
+// ---------------------------------------------------------------------------
+// Differ targets
+
+/** A copy of every plain record and array, prototypes kept, sharing nothing with `value`. */
+export function deepCopy<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(deepCopy) as T;
+  if (!isPlain(value)) return value;
+  const copy = Object.create(Object.getPrototypeOf(value) as object | null) as Fields;
+  for (const key of ownKeys(value)) define(copy, key, deepCopy(value[key]));
+  return copy as T;
+}
+
+/**
+ * An adversarial target for diffing `base`: at every position it keeps the
+ * base reference, takes a deep copy or `other`'s value, blends the two
+ * recursively, or rarely injects an operator. Keyed lists blend by identity:
+ * each item is kept, copied, blended or dropped, `other`'s new items may join,
+ * and the result keeps its order, is shuffled or is cleared.
+ */
+export function evolve(
+  options: MergeOptions,
+  g: fc.GeneratorValue,
+  base: unknown,
+  other: unknown,
+): unknown {
+  const keyBy = options.keyBy ?? {};
+  const replace = new Set(options.replace);
+  const pick = <T>(...values: T[]): T => values[g(fc.nat, { max: values.length - 1 })]!;
+  const own = (record: Fields, key: PropertyKey) =>
+    Object.hasOwn(record, key) ? record[key] : undefined;
+
+  const blend = (from: unknown, to: unknown, path: string | null): unknown => {
+    const keyed = path !== null && Object.hasOwn(keyBy, path) && !replace.has(path);
+    if (keyed && Array.isArray(from)) {
+      return blendList(from, Array.isArray(to) ? to : [], keyBy[path]!, `${path}[]`);
+    }
+    switch (pick("same", "same", "copy", "other", "mix", "mix", "mix", "operator")) {
+      case "same":
+        return from;
+      case "copy":
+        return deepCopy(from);
+      case "other":
+        return to;
+      case "operator":
+        return pick<unknown>(DELETE, DELETE_TOKEN, undefined);
+      default:
+        return isPlain(from) ? blendRecord(from, isPlain(to) ? to : {}, path) : to;
+    }
+  };
+
+  const blendRecord = (from: Fields, to: Fields, path: string | null) => {
+    const result = Object.create(Object.getPrototypeOf(from) as object | null) as Fields;
+    for (const key of new Set([...ownKeys(from), ...ownKeys(to)])) {
+      const value = blend(own(from, key), own(to, key), childPath(path, key));
+      // A stray undefined field is absent, but it is still an own field.
+      if (value !== undefined || g(fc.boolean)) define(result, key, value);
+    }
+    return result;
+  };
+
+  const blendList = (from: unknown[], to: unknown[], idField: string, itemPath: string) => {
+    const idOf = (item: unknown) => (isPlain(item) ? item[idField] : undefined);
+    const others = new Map(to.map((item) => [idOf(item), item]));
+    const result: unknown[] = [];
+    for (const item of from) {
+      const choice = pick("keep", "keep", "copy", "mix", "drop");
+      if (choice === "keep") result.push(item);
+      if (choice === "copy") result.push(deepCopy(item));
+      if (choice === "mix") result.push(blend(item, others.get(idOf(item)) ?? item, itemPath));
+    }
+    const ids = new Set(from.map(idOf));
+    for (const item of to) if (!ids.has(idOf(item)) && g(fc.boolean)) result.push(item);
+    const order = pick("kept", "kept", "shuffled", "cleared");
+    if (order === "cleared") return [];
+    if (order === "kept") return result;
+    return g(fc.shuffledSubarray, result, { minLength: result.length });
+  };
+
+  return isPlain(base)
+    ? blendRecord(base, isPlain(other) ? other : {}, "")
+    : blend(base, other, "");
+}
+
+/** The structural change a transition forces on its item list. */
+export type Change = "edit" | "drop" | "move" | "prepend" | "append" | "parts";
+
+export interface Transition {
+  readonly base: Fields;
+  readonly next: Fields;
+  readonly change: Change;
+}
+
+const ABSENT = Symbol("absent");
+const payload = fc.oneof(
+  fc.integer({ min: -2, max: 9 }),
+  fc.constantFrom<unknown>(null, true, "x", "y"),
+  fc.record({ b: fc.integer({ min: 0, max: 3 }) }),
+  fc.array(fc.integer({ min: 0, max: 3 }), { maxLength: 2 }),
+);
+const fieldValue = fc.oneof(
+  { weight: 3, arbitrary: payload },
+  { weight: 1, arbitrary: fc.constant<unknown>(ABSENT) },
+);
+const edit = fc.option(
+  fc.record({ field: fc.constantFrom("a", "label", "opaque"), value: fieldValue }),
+  { nil: undefined },
+);
+
+/**
+ * A pair of states that is representable under `policy` by construction,
+ * which must therefore diff and round-trip. The base is a valid state with a
+ * non-empty item list, normalized through JSON under `wireDeletes`. The next
+ * state edits item payloads and root fields, keeps every identity it does not
+ * drop, and forces one structural change on the list.
+ */
+export function transition(policy: Policy): fc.Arbitrary<Transition> {
+  const options = mergeOptions(policy);
+  const normalize = (tree: Fields): Fields =>
+    policy.wireDeletes ? (JSON.parse(JSON.stringify(tree)) as Fields) : tree;
+  const base = validState(policy)
+    .map(normalize)
+    .filter(
+      (tree) =>
+        Array.isArray(tree.items) && tree.items.length > 0 && judge(options, tree).size === 0,
+    );
+  const draw = fc.record({
+    change: fc.constantFrom<Change>("edit", "drop", "move", "prepend", "append", "parts"),
+    edits: fc.array(edit, { minLength: 4, maxLength: 4 }),
+    root: fc.option(fc.record({ field: fc.constantFrom("a", "b", "blob"), value: fieldValue }), {
+      nil: undefined,
+    }),
+    at: fc.nat(),
+    to: fc.nat(),
+    inserted: payload,
+  });
+  return fc.tuple(base, draw).map(([state, d]) => {
+    let items = state.items as Fields[];
+    const at = d.at % items.length;
+    let change = d.change;
+    if (change === "parts" && !policy.partsKeyed) change = "move";
+    if (change === "move" && items.length < 2) change = "prepend";
+
+    // A nested move needs two parts, so the base gains them when it lacks them.
+    let from = state;
+    if (
+      change === "parts" &&
+      !(Array.isArray(items[at]!.parts) && (items[at]!.parts as unknown[]).length >= 2)
+    ) {
+      const twoParts = setField(items[at]!, "parts", [{ sku: "a", a: 1 }, { sku: "b" }]);
+      items = items.map((item, index) => (index === at ? twoParts : item));
+      from = setField(state, "items", items);
+    }
+
+    const next = items.map((item, index) => {
+      const e = d.edits[index];
+      return e === undefined ? item : setField(item, e.field, e.value);
+    });
+    if (change === "edit") next[at] = setField(next[at]!, "label", `edited ${d.at}`);
+    if (change === "drop") next.splice(at, 1);
+    if (change === "move") {
+      const [moved] = next.splice(at, 1);
+      const to = d.to % (items.length - 1);
+      next.splice(to >= at ? to + 1 : to, 0, moved!);
+    }
+    if (change === "parts") {
+      next[at] = setField(next[at]!, "parts", [...(next[at]!.parts as Fields[])].reverse());
+    }
+    if (change === "prepend" || change === "append") {
+      const ids = new Set(items.map((item) => item.id));
+      const fresh = ["a", "b", "", "0", 0, 1].filter((id) => !ids.has(id));
+      const item = { id: fresh[d.to % fresh.length], a: d.inserted };
+      if (change === "prepend") next.unshift(item);
+      else next.push(item);
+    }
+
+    const root = d.root === undefined ? from : setField(from, d.root.field, d.root.value);
+    return { base: from, next: setField(root, "items", next), change };
+  });
+}
+
+/** A copy of `record` with one field set, or removed for `ABSENT`, keeping its prototype. */
+function setField(record: Fields, key: string, value: unknown): Fields {
+  const copy = Object.assign(
+    Object.create(Object.getPrototypeOf(record) as object | null),
+    record,
+  ) as Fields;
+  if (value === ABSENT) delete copy[key];
+  else define(copy, key, value);
+  return copy;
+}
+
 /**
  * Draws for a complete list derived from the state a step meets, since steps
  * are generated without seeing it and independent bare identities rarely
@@ -572,7 +764,7 @@ export type Derivation = typeof derivation extends fc.Arbitrary<infer T> ? T : n
 
 /**
  * A policy, a state, and 1–8 steps, each a delta, whether it arrives through
- * JSON, and sometimes a derivation that replaces it.
+ * JSON, and sometimes a derivation or a differ target that replaces it.
  */
 export const fuzzCase = fc.record({
   policy,
@@ -587,6 +779,10 @@ export const fuzzCase = fc.record({
       json: fc.oneof(
         { weight: 3, arbitrary: fc.constant(false) },
         { weight: 1, arbitrary: fc.constant(true) },
+      ),
+      toward: fc.oneof(
+        { weight: 3, arbitrary: fc.constant(undefined) },
+        { weight: 1, arbitrary: fc.record({ other: state, g: fc.gen() }) },
       ),
     }),
     { minLength: 1, maxLength: 8 },

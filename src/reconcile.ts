@@ -8,6 +8,9 @@ export interface FoldContext {
   fold(base: unknown, delta: unknown, policy: PolicyNode | undefined, path: string): unknown;
 }
 
+/** Which state a validated list came from: a merge's base, or a differ's base or next. */
+type StateSource = "base" | "next";
+
 interface Patch {
   item: Record<string, unknown>;
   tombstone: boolean;
@@ -30,7 +33,7 @@ export function reconcile(
   let changed = false;
 
   for (const rawItem of base) {
-    const { id, item } = readBaseItem(rawItem, identityField, context.wireDeletes, path);
+    const { id, item } = readStateItem(rawItem, identityField, context.wireDeletes, path, "base");
     if (seenBaseIds.has(id)) {
       throw new KeyfoldMergeError(`duplicate identity ${show(id)} in base list at '${path}'`);
     }
@@ -93,14 +96,7 @@ export function reconcileAll(
 
   // The base is indexed, and so validated, before any entry is read: a clear
   // must not hide a corrupt list any more than a no-op patch may.
-  const baseById = new Map<string | number, Record<string, unknown>>();
-  for (const rawItem of base) {
-    const { id, item } = readBaseItem(rawItem, identityField, context.wireDeletes, path);
-    if (baseById.has(id)) {
-      throw new KeyfoldMergeError(`duplicate identity ${show(id)} in base list at '${path}'`);
-    }
-    baseById.set(id, item);
-  }
+  const baseById = indexList(base, identityField, context.wireDeletes, path, "base");
 
   const seen = new Set<string | number>();
   const next: unknown[] = [];
@@ -140,18 +136,38 @@ export function reconcileAll(
   return changed || next.length !== base.length ? next : base;
 }
 
-function readBaseItem(
+/** Validate a list as state, mapping each identity to its item in list order. */
+export function indexList(
+  list: readonly unknown[],
+  identityField: string,
+  wireDeletes: boolean,
+  path: string,
+  source: StateSource,
+): Map<string | number, Record<string, unknown>> {
+  const byId = new Map<string | number, Record<string, unknown>>();
+  for (const rawItem of list) {
+    const { id, item } = readStateItem(rawItem, identityField, wireDeletes, path, source);
+    if (byId.has(id)) {
+      throw new KeyfoldMergeError(`duplicate identity ${show(id)} in ${source} list at '${path}'`);
+    }
+    byId.set(id, item);
+  }
+  return byId;
+}
+
+function readStateItem(
   value: unknown,
   identityField: string,
   wireDeletes: boolean,
   path: string,
+  source: StateSource,
 ): { id: string | number; item: Record<string, unknown> } {
-  const read = readKeyedItem(value, identityField, wireDeletes, path, "base");
+  const read = readKeyedItem(value, identityField, wireDeletes, path, source);
   // A verbatim item swap may store an undefined marker; only a mentioned
   // one is a tombstone that leaked into state.
   if (mentionedValue(read.item, "$delete") !== undefined) {
     throw new KeyfoldMergeError(
-      `base item ${show(read.id)} at '${path}' contains the reserved '$delete' field`,
+      `${source} item ${show(read.id)} at '${path}' contains the reserved '$delete' field`,
     );
   }
   return read;
@@ -184,7 +200,7 @@ function readKeyedItem(
   identityField: string,
   wireDeletes: boolean,
   path: string,
-  source: "base" | "delta",
+  source: StateSource | "delta",
 ): { id: string | number; item: Record<string, unknown> } {
   if (!isPlainObject(value)) {
     throw new KeyfoldMergeError(
@@ -205,7 +221,7 @@ function readIdentity(
   identityField: string,
   wireDeletes: boolean,
   path: string,
-  source: "base" | "delta",
+  source: StateSource | "delta",
 ): string | number {
   // Under the wire protocol the token cannot be an identity: the item fold
   // would consume it as a field delete and emit an item with no identity.

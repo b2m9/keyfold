@@ -25,7 +25,7 @@ merge(base, delta).items;
 // [{ id: "a", quantity: 1 }, { id: "b", quantity: 5 }]
 ```
 
-`keyfold` applies partial updates to plain state trees, immutably and with zero dependencies. Objects merge, keyed lists reconcile, unkeyed arrays and scalars replace, and deletes are explicit.
+`keyfold` applies partial updates to plain state trees, immutably and with zero dependencies. Objects merge, keyed lists reconcile, unkeyed arrays and scalars replace, and deletes are explicit. A differ runs the other way: it derives the delta between two states.
 
 Use it for websocket reducers, optimistic UI reconciliation, form autosave, configurator recalculation, and other places where partial updates from a single authoritative source land in nested, keyed state. Normalizing caches such as Apollo, Relay, and RTK Query already do this internally; `keyfold` is for the state they don't hold.
 
@@ -105,6 +105,49 @@ That covers what a patch cannot say: a new order (a kanban column, a playlist), 
 
 A complete list is data, not an operator that can miss: it always leaves an array at its field, materializing one over an absent or wrong-shaped value. It returns the base list by reference only when it restates every item in place.
 
+### Diffing states
+
+A differ inverts the merger: given the state a recipient holds and the state it should hold, it returns the delta that folds one into the other.
+
+```ts
+import { createDiffer, createMerger, type MergeOptions } from "@b2m9/keyfold";
+
+const options = { keyBy: { cards: "id" } } satisfies MergeOptions;
+const diff = createDiffer<Board>(options);
+const merge = createMerger<Board>(options);
+
+const next = merge(board, diff(board, snapshot));
+```
+
+`next` holds the same data as `snapshot`, and keeps `board`'s reference wherever the data did not change, so a UI that memoizes on references can skip the rows that stayed the same. That serves three uses:
+
+- **Resync.** After a dropped connection, the client diffs its own state against the snapshot it receives and merges the result, rather than replacing its whole state.
+- **Server push.** The server sends `diff(lastSent, current)` instead of the full state.
+- **Debugging.** A diff shows what an action changed.
+
+A delta is correct only against the data it was diffed from, so the recipient must hold `base`'s data. Diff against a version both sides agree on or, for resync, diff on the recipient itself. A client that missed an update and then receives `{ $all: [2, 1] }` keeps its stale row 1.
+
+The delta mentions only what changed:
+
+- Positions whose data did not change are unmentioned, so `diff(state, structuredClone(state))` is `{}`.
+- Objects are diffed field by field, and a removed field becomes `DELETE`. An empty object or list that must appear is sent as `{}` or `[]`.
+- Changed scalars and non-plain values are sent by reference, and so are unkeyed arrays and `replace` values, whole, when their data changed.
+- A keyed list that only updates items and appends new ones becomes a patch list of just those entries. Any other change, such as a removed item, a move, or an insert before an existing item, becomes `{ $all: [...] }`, with a bare identity for every unchanged item, and a clear is `{ $all: [] }`. The differ never emits a tombstone. Under item swap (`replace: ["list[]"]`), a changed item is sent whole, by reference.
+
+For JSON, enable `wireDeletes` on both ends and encode `DELETE` as the token:
+
+```ts
+const frame = JSON.stringify(diff(lastSent, current), (_key, value) =>
+  value === DELETE ? DELETE_TOKEN : value,
+);
+```
+
+The decoded delta keeps every guarantee when both states are JSON-safe: plain records, dense arrays, strings, booleans, `null`, and finite numbers other than `-0`. JSON writes `-0` as `0` and non-finite numbers as `null`, so a delta that carries them changes in transit.
+
+The differ reads only where `base` and `next` differ by reference. Diffing a reducer's output, which shares its untouched subtrees, costs only the changed region; diffing against a separately decoded snapshot shares nothing, so in the worst case it reads the whole state, as `replaceEqualDeep` does. A keyed list that lost or moved an item costs one `$all` entry per item it keeps: removing one row from 10,000 sends 9,999 bare identities.
+
+A change that no delta can carry throws `KeyfoldDiffError` (see Errors); send a snapshot instead.
+
 ## API
 
 ### `createMerger<T, Atomic = never>(options?)`
@@ -163,6 +206,21 @@ mergeMoney(state, { total: new Money(1999) });
 
 Built-ins such as `Date`, `Error`, `Map`, `Set`, `RegExp`, and promises are already atomic. Declare custom classes and other application-specific opaque types explicitly; otherwise TypeScript cannot distinguish their instances from structural object types. `Atomic` only changes the delta type, and TypeScript matching stays structural, so give the class a private field, as above, when actual identity matters.
 
+### `createDiffer<T, Atomic = never>(options?)`
+
+Creates a reusable `(base: T, next: T) => Delta<T, Atomic>` function with no held state. It takes the same options as `createMerger` and validates them the same way, and its deltas are for a merger with the same options. `next` must be a plain object; a non-plain `base` is read as `{}`, as the merger reads it.
+
+The return type splits on a static `keyBy`, as the merger's delta type does, but it widens rather than narrows. Only options whose static type rules `keyBy` out, such as none or `{ wireDeletes: true }`, return `Delta<T, Atomic>`. Every other options value may emit complete lists and returns `Delta<T, Atomic, true>`, including one annotated `: MergeOptions`. Declare options once with `satisfies MergeOptions` and pass them to both factories.
+
+`Delta<T>` approximates what a merge accepts; it does not describe exactly what a differ emits. Reading a delta's fields through its type is sound only when:
+
+- field shapes are stable and every field that can disappear is optional. A discriminated union that switches variant emits `DELETE` for the old variant's fields, and so does a required `x: T | undefined` that becomes `undefined`, though the type admits neither;
+- keyed arrays have a plain object element type. A mixed element union such as `({ id: string } | null)[]` admits no `$all` in the type, yet the runtime emits one;
+- `Atomic` is declared accurately;
+- `keyBy` is visible in the options' static type. A variable typed `{ wireDeletes: boolean }` can still carry a `keyBy` by structural assignment.
+
+Passing the delta to a merger with the same options is always supported.
+
 ### Deletes
 
 The three field operations are deliberately distinct:
@@ -201,7 +259,11 @@ complete list `{ $all: [] }`.
 
 ### Errors
 
-`createMerger` throws `KeyfoldConfigError` for malformed or contradictory options. A merger throws `KeyfoldMergeError` for a delta that is not a plain object and for the keyed-list protocol violations it detects, such as invalid or duplicate identities, malformed tombstones, reserved values, a plain object other than `{ $all: [...] }` at a keyed path, and complete-list entries that are invalid, duplicated, carry `$delete`, or keep an identity the base lacks. Other out-of-contract input is not necessarily detected, and some of it throws natively instead — a cycle the fold recurses through raises `RangeError`. Both classes are exported for `instanceof` matching, and a throw never leaves a partially merged tree behind.
+`createMerger` and `createDiffer` throw `KeyfoldConfigError` for malformed or contradictory options. A merger throws `KeyfoldMergeError` for a delta that is not a plain object and for the keyed-list protocol violations it detects, such as invalid or duplicate identities, malformed tombstones, reserved values, a plain object other than `{ $all: [...] }` at a keyed path, and complete-list entries that are invalid, duplicated, carry `$delete`, or keep an identity the base lacks. Other out-of-contract input is not necessarily detected, and some of it throws natively instead — a cycle the fold recurses through raises `RangeError`. A throw never leaves a partially merged tree behind.
+
+A differ throws `KeyfoldDiffError` when it cannot encode `next` as a delta: `next` is not a plain object, or it holds a changed value no delta can carry. That is a plain object at a keyed path, `DELETE` (or `DELETE_TOKEN` with `wireDeletes`) at an object field the fold interprets, or an unsafe key that was added, removed or changed. Fall back to sending a snapshot. An unchanged value is omitted, so it never throws. A differ also throws `KeyfoldMergeError` for a keyed list it reads, in `base` or `next`, that a merge would reject as a base, with the same check and message, labelled `base` or `next`. Like the merger, it checks only what it reads, so a corrupt list both states share by reference passes.
+
+All three classes are exported for `instanceof` matching.
 
 ## Paths
 
@@ -228,6 +290,12 @@ All configuration is validated when the merger is created: bad grammar, reserved
 - `__proto__`, `constructor`, and `prototype` keys in deltas are ignored wherever a delta object is folded, and never read. Inside a replaced value they are data like anything else.
 - The base is never mutated. A throw cannot leave a partial write behind.
 - A merge that changes nothing returns the base reference. Merged values count as unchanged when the recursive fold produces no change; wholesale replacements count as unchanged when `Object.is(base, delta)`, which for objects and arrays means the very same reference.
+- A differ inverts the fold. Fix the options, `merge = createMerger(options)` and `diff = createDiffer(options)`. For representable `base` and `next`, `diff(base, next)` returns a delta `d`, and `merge(b, d)` holds the same data as `next` for any `b` that holds the same data as `base`. Wherever `next` holds the same data as `base`, `merge(base, d)` holds `base`'s value by reference: at an object field, at a keyed item matched by identity, and at a replacement as a whole. With `wireDeletes` and JSON-safe states, both hold for the delta decoded from its JSON encoding too. The terms:
+  - Two values hold the **same data** when they are equal under `Object.is`, arrays of equal length with the same data at each index, or plain records whose own enumerable fields that do not hold `undefined` match by key and hold the same data. A non-plain object holds the same data only as itself. This is looser than strict deep equality: `{ a: undefined }` and `{}` hold the same data, inside a replaced value too.
+  - A state is **representable** when it is a finite tree of plain records and dense arrays whose root is a plain object; every keyed path holds a list a merge accepts as a base, or a value that is neither an array nor a plain object; and no object field the fold interprets holds `DELETE` (or `DELETE_TOKEN` with `wireDeletes`) or is named `__proto__`, `constructor` or `prototype`.
+
+  Prototypes are not carried: a record in `next` arrives with whatever prototype the merge gives its container. Outside representable states the differ throws `KeyfoldDiffError` or `KeyfoldMergeError` for what it detects, and nothing more is promised.
+
 - Every valid delta is deterministic and idempotent: re-applying the same delta object returns the previous result by reference. A separately decoded frame keeps that reference only when every replacement value is unchanged under `Object.is`. Ordinary JSON parsing satisfies that for primitives but allocates fresh objects and arrays, so a store can drop duplicate frames with one equality check only while none of them replace with an object or an array. Bare identities in a complete list keep that property.
 
 Once a replacement boundary is reached, replaced values, unkeyed arrays, and non-plain objects are taken as-is and their contents are never traversed or sanitized; that is what keeps replacement cheap. A `DELETE` or `$delete` inside such a value is not an operator, just data the caller put there. Before an `items[]` boundary, reconciliation still runs its normal item-shape, identity, uniqueness and tombstone checks, since that is what decides which item is being replaced.
@@ -242,7 +310,9 @@ A merge recursively follows only the fields a delta names, so unmentioned subtre
 
 Config paths are trusted strings. Bad grammar and contradictory policies throw when the merger is created. At a `keyBy` path, an array delta patches the list and `{ $all: [...] }` declares it; both validate every delta item, and every base item too when the base is an array, treating a non-array base as empty. Any other plain object there throws, `{}` included. `DELETE`, and `DELETE_TOKEN` with `wireDeletes`, remove the field, `undefined` leaves it alone, and every other value, `null` and scalars included, replaces the list wholesale. A typo such as `"order.itmes"` is valid syntax, so the real `order.items` stays unkeyed and quietly replaces wholesale.
 
-Validating wire input is the caller's job. `keyfold` checks that the delta itself is a plain object, and during keyed-list reconciliation it performs limited protocol checks — item shape, identity presence, type and uniqueness, tombstone form, reserved values — and recursive object folds ignore unsafe keys, while replacement boundaries keep them as data. It does not validate your application schema and cannot make untrusted input trusted, so it is not a schema validator or a trust boundary. Validating a delta is also not the same as validating full state: deltas are partial and can carry tombstones or the wire token. `Delta<T>` prevents the in-memory `DELETE` symbol from deleting required fields, but that static protection cannot extend to `DELETE_TOKEN`: TypeScript cannot exclude one reserved literal from a general `string` field.
+Validating wire input is the caller's job. `keyfold` checks that the delta itself is a plain object, and during keyed-list reconciliation it performs limited protocol checks — item shape, identity presence, type and uniqueness, tombstone form, reserved values — and recursive object folds ignore unsafe keys, while replacement boundaries keep them as data. It does not validate your application schema and cannot make untrusted input trusted, so it is not a schema validator or a trust boundary. Validating a delta is also not the same as validating full state: deltas are partial and can carry tombstones or the wire token. `Delta<T>` prevents the in-memory `DELETE` symbol from deleting required fields, but that static protection cannot extend to `DELETE_TOKEN`: TypeScript cannot exclude one reserved literal from a general `string` field. Nor does it hold for a differ's output, which emits `DELETE` at a required or variant field that disappears, and `$all` at a mixed keyed element union; see `createDiffer` for when its output type can be trusted.
+
+A differ reads only where `base` and `next` differ by reference, never a subtree they share, and pays for what it visits. An object costs its own fields on both sides. A keyed list is indexed in full on both sides, reading every item's identity, though a shared item's payload is skipped. New content at interpreted positions is read and copied into the delta. Replacements, unkeyed arrays and unsafe-named fields are compared by data where their references differ, which can read both values in full: this is the one boundary the differ opens, which the merge never does, and it still interprets no operator inside one.
 
 `Delta<T>` cannot know which arrays are keyed. It admits `$delete` on object array items, then runtime policy decides whether that operator is meaningful. A merger whose options literally carry `keyBy` also takes `Delta<T, Atomic, true>`, which admits `{ $all: [...] }` at every array of object elements, unless the element type is wholly `Atomic` or a known opaque type. Like `$delete`, it cannot say which arrays are keyed or whether each entry is a plain item, so the runtime checks every entry; at an unkeyed path the runtime takes it as data and replaces the array with an object. That needs a static options type that requires `keyBy`: declare options with `satisfies MergeOptions` rather than a `: MergeOptions` annotation, which makes `keyBy` optional, or narrow dynamic ones and pass `{ ...opts, keyBy: opts.keyBy }`. A wrong path still type-checks. Likewise, the type cannot prove that a newly inserted keyed item or a wholesale replacement contains every field your application needs.
 

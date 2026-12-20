@@ -9,6 +9,7 @@ import { rolldown } from "vite/rolldown";
 
 const entries: Record<string, string> = {
   "keyfold createMerger": `export { createMerger } from "@b2m9/keyfold";`,
+  "keyfold createDiffer": `export { createDiffer } from "@b2m9/keyfold";`,
   "spread reducer (hand-written)": `export { spread } from "./reducer.ts";`,
   "immer produce": `export { produce } from "immer";`,
   "immer applyPatches + enablePatches": `import { applyPatches, enablePatches } from "immer"; enablePatches(); export { applyPatches };`,

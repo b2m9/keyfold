@@ -5,7 +5,7 @@ import type { MergeOptions } from "./types.js";
 /** The policy-tree edge used when recursion enters a keyed-list item. */
 export const ITEM = "[]";
 
-/** A node in the path policy compiled once by `createMerger`. */
+/** A node in the path policy compiled once per merger or differ. */
 export interface PolicyNode {
   keyField?: string;
   replace?: boolean;

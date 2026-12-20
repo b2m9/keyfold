@@ -31,7 +31,7 @@ export function isPlain(value: unknown): value is Fields {
   return prototype === Object.prototype || prototype === null;
 }
 
-function ownKeys(value: object): Key[] {
+export function ownKeys(value: object): Key[] {
   return Reflect.ownKeys(value).filter((key) =>
     Object.prototype.propertyIsEnumerable.call(value, key),
   );
@@ -65,7 +65,13 @@ export function childPath(path: string | null, key: Key): string | null {
   return path === "" ? key : `${path}.${key}`;
 }
 
-function define(record: Fields, key: Key, value: unknown): void {
+function isIdentity(id: unknown): id is Identity {
+  return (
+    typeof id === "string" || (typeof id === "number" && Number.isFinite(id) && !Object.is(id, -0))
+  );
+}
+
+export function define(record: Fields, key: Key, value: unknown): void {
   Object.defineProperty(record, key, {
     value,
     enumerable: true,
@@ -127,10 +133,7 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
   }
 
   function validIdentity(id: unknown): Identity {
-    const valid =
-      typeof id === "string" ||
-      (typeof id === "number" && Number.isFinite(id) && !Object.is(id, -0));
-    if (!valid) throw new ModelError("invalid identity");
+    if (!isIdentity(id)) throw new ModelError("invalid identity");
     if (isDelete(id)) throw new ModelError("the wire token is not an identity");
     return id;
   }
@@ -213,6 +216,133 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
     if (!isPlain(delta)) throw new ModelError("the delta is not a plain object");
     return fold(base, delta, "");
   };
+}
+
+// ---------------------------------------------------------------------------
+// The differ's contract, as the README states it
+
+/**
+ * The README's "same data": the same value, arrays of equal length holding the
+ * same data at each index, or plain records whose own enumerable fields that
+ * do not hold undefined match by key and hold the same data.
+ */
+export function sameData(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((value, index) => sameData(value, b[index]))
+    );
+  }
+  if (!isPlain(a) || !isPlain(b)) return false;
+  const held = (record: Fields) => ownKeys(record).filter((key) => record[key] !== undefined);
+  const keys = held(a);
+  const other = held(b);
+  return (
+    keys.length === other.length &&
+    keys.every((key) => other.includes(key) && sameData(a[key], b[key]))
+  );
+}
+
+/** Why a state is not representable: a keyed list a merge rejects, or a value no delta writes. */
+export type Fault = "list" | "inexpressible";
+
+/**
+ * The README's representability, as the set of faults that break it. Policy
+ * is looked up by own property only, so a path such as `toString` never
+ * matches an inherited value.
+ */
+export function judge(options: MergeOptions, tree: unknown): Set<Fault> {
+  const keyBy = options.keyBy ?? {};
+  const replace = new Set(options.replace ?? []);
+  const faults = new Set<Fault>();
+  const isDelete = (value: unknown) =>
+    value === DELETE || (options.wireDeletes === true && value === DELETE_TOKEN);
+
+  const visit = (value: unknown, path: string | null): void => {
+    if (path !== null && replace.has(path)) return;
+    const idField = path !== null && Object.hasOwn(keyBy, path) ? keyBy[path] : undefined;
+    if (idField !== undefined) {
+      if (Array.isArray(value)) list(value, idField, `${path}[]`);
+      else if (isPlain(value)) faults.add("inexpressible");
+      return;
+    }
+    if (!isPlain(value)) return;
+    for (const key of ownKeys(value)) {
+      const field = value[key];
+      if (field === undefined) continue;
+      if (UNSAFE.has(key) || isDelete(field)) faults.add("inexpressible");
+      else visit(field, childPath(path, key));
+    }
+  };
+  const list = (items: unknown[], idField: string, itemPath: string) => {
+    const seen = new Set<unknown>();
+    // Every slot is an item, so a hole is an invalid one.
+    for (const item of Array.from(items)) {
+      if (!isPlain(item)) {
+        faults.add("list");
+        continue;
+      }
+      const id = mentionedField(item, idField);
+      if (!isIdentity(id) || isDelete(id) || seen.has(id)) faults.add("list");
+      if (mentionedField(item, "$delete") !== undefined) faults.add("list");
+      seen.add(id);
+      visit(item, itemPath);
+    }
+  };
+
+  if (isPlain(tree)) visit(tree, "");
+  else faults.add("inexpressible");
+  return faults;
+}
+
+/**
+ * The first way the README's sharing law fails, or undefined: wherever `next`
+ * holds the same data as `base`, the merged `result` holds `base`'s value by
+ * reference, at object fields, at keyed items matched by identity, and at
+ * replacements as a whole.
+ */
+export function sharingFault(
+  options: MergeOptions,
+  base: unknown,
+  result: unknown,
+  next: unknown,
+  path: string | null = "",
+): string | undefined {
+  if (sameData(base, next)) {
+    return Object.is(result, base) ? undefined : `${path ?? "a field"} lost its reference`;
+  }
+  if (path !== null && new Set(options.replace).has(path)) return undefined;
+  const keyBy = options.keyBy ?? {};
+  const idField = path !== null && Object.hasOwn(keyBy, path) ? keyBy[path] : undefined;
+  if (idField !== undefined) {
+    if (!Array.isArray(base) || !Array.isArray(result) || !Array.isArray(next)) return undefined;
+    const byId = (items: Fields[]) => new Map(items.map((item) => [item[idField], item]));
+    const baseItems = byId(base as Fields[]);
+    const resultItems = byId(result as Fields[]);
+    for (const item of next as Fields[]) {
+      const id = item[idField];
+      if (!baseItems.has(id)) continue;
+      const fault = sharingFault(
+        options,
+        baseItems.get(id),
+        resultItems.get(id),
+        item,
+        `${path}[]`,
+      );
+      if (fault !== undefined) return fault;
+    }
+    return undefined;
+  }
+  if (!isPlain(base) || !isPlain(result) || !isPlain(next)) return undefined;
+  for (const [key, value] of mentioned(next)) {
+    if (!Object.hasOwn(base, key)) continue;
+    const fault = sharingFault(options, base[key], result[key], value, childPath(path, key));
+    if (fault !== undefined) return fault;
+  }
+  return undefined;
 }
 
 /**
