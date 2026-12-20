@@ -67,7 +67,8 @@ the timed region.
   10 items move to the front, 50 entries patch one field, 10 items are omitted,
   and every other entry is a bare identity. The hand-written reducer cannot
   run a complete list, so W6 verifies against an explicit expected state and
-  only `compare.ts` times it.
+  only `compare.ts` times it. It is skipped, with a note under the table, when
+  the baseline cannot fold `{ $all }`, as every release before it cannot.
 
 ### What the checks mean
 
