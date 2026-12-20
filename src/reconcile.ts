@@ -270,7 +270,24 @@ function isTombstone(item: Record<string, unknown>, identityField: string, path:
   return true;
 }
 
+// Rejected values reach here, so the rendering branches on typeof alone and
+// never runs code the value owns, which could throw in place of the error.
 function show(value: unknown): string {
-  if (typeof value === "string") return `'${value}'`;
-  return Object.is(value, -0) ? "-0" : String(value);
+  switch (typeof value) {
+    case "string":
+      return `'${value}'`;
+    case "number":
+      return Object.is(value, -0) ? "-0" : String(value);
+    case "bigint":
+      return `${value}n`;
+    case "boolean":
+    case "symbol":
+      return String(value);
+    case "object":
+      return value === null ? "null" : "object";
+    default:
+      // Functions and undefined render as their type, and so does
+      // document.all, an object whose typeof is "undefined" that String() runs.
+      return typeof value;
+  }
 }

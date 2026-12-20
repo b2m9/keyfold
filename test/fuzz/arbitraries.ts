@@ -253,7 +253,16 @@ function stateFor(validFor?: Policy): fc.Arbitrary<Fields> {
     if (validFor) return valid;
     const bad = fc.oneof(
       fc
-        .constantFrom<unknown>(-0, Number.NaN, Infinity, null, true, {})
+        .constantFrom<unknown>(
+          -0,
+          Number.NaN,
+          Infinity,
+          null,
+          true,
+          {},
+          { toString: 0 },
+          Object.create(null),
+        )
         .map((v) => ({ [idField]: v })),
       fc.constantFrom<unknown>(null, 5, [], new Date(0)),
       id.map((v) => ({ [idField]: v, $delete: true })),
@@ -405,15 +414,25 @@ function deltaFor(memory: boolean, policy?: Policy): fc.Arbitrary<unknown> {
       {
         weight: 6,
         arbitrary: (memory
-          ? fc.constantFrom<unknown>(-0, Number.NaN, Infinity, -Infinity, null, true, {})
-          : fc.constantFrom<unknown>(null, true, {})
+          ? fc.constantFrom<unknown>(
+              -0,
+              Number.NaN,
+              Infinity,
+              -Infinity,
+              null,
+              true,
+              {},
+              { toString: 0 },
+              Object.create(null),
+            )
+          : fc.constantFrom<unknown>(null, true, {}, { toString: 0 })
         ).map((v) => ({ [idField]: v })),
       },
       { weight: 1, arbitrary: fc.constant({ a: 1 }) },
       {
         weight: 3,
         arbitrary: fc
-          .tuple(id, fc.constantFrom<unknown>(false, null, 1))
+          .tuple(id, fc.constantFrom<unknown>(false, null, 1, { toString: 0 }))
           .map(([v, marker]) => ({ [idField]: v, $delete: marker })),
       },
       { weight: 1, arbitrary: id.map((v) => ({ [idField]: v, $delete: true, a: 1 })) },
