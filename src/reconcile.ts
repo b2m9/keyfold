@@ -280,11 +280,14 @@ function show(value: unknown): string {
       return Object.is(value, -0) ? "-0" : String(value);
     case "bigint":
       return `${value}n`;
+    case "boolean":
+    case "symbol":
+      return String(value);
     case "object":
       return value === null ? "null" : "object";
-    case "function":
-      return "function";
     default:
-      return String(value);
+      // Functions and undefined render as their type, and so does
+      // document.all, an object whose typeof is "undefined" that String() runs.
+      return typeof value;
   }
 }
