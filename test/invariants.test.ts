@@ -34,12 +34,12 @@ import {
   sharingFault,
 } from "./fuzz/model.js";
 
-// Every generated case draws its own policy, so these laws hold across item
+// Every generated case draws its own policy, so these invariants hold across item
 // swaps, wire deletes and wrong-shaped bases, not one fixed configuration.
 // Exact results are checked against the reference model in test/fuzz.
 type Tree = Record<PropertyKey, unknown>;
 
-describe("laws", () => {
+describe("merger invariants", () => {
   test("a re-decoded frame keeps the reference only for Object.is-equal replacements", () => {
     // Pins the documented limit rather than a desirable behavior. Merged
     // values are judged by value, so re-decoding them costs nothing. A
@@ -148,7 +148,7 @@ describe("laws", () => {
   });
 });
 
-describe("differ laws", () => {
+describe("differ invariants", () => {
   test("a diff between representable states folds back into the target", () => {
     const cases = policy
       .filter((drawn) => drawn.itemsKeyed)
@@ -265,7 +265,7 @@ const decode = (delta: unknown) => JSON.parse(encode(delta)) as Delta<Tree, neve
 const jsonSafe = (value: unknown) => sameData(JSON.parse(JSON.stringify(value)), value);
 
 /**
- * Asserts the round-trip law for one delta: it folds `base`, and any copy of
+ * Asserts the round-trip guarantee for one delta: it folds `base`, and any copy of
  * it, into `next`'s data, keeps `base`'s reference wherever the data did not
  * change, and leaves nothing more to diff.
  */

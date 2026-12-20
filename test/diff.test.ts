@@ -275,7 +275,7 @@ describe("createDiffer", () => {
     const result = mergeTree(base, delta);
     expect(Object.is(result.zero, -0)).toBe(true);
     expect(result.limit).toBe(Infinity);
-    // JSON writes -0 as 0 and Infinity as null, so the wire law excludes them.
+    // JSON writes -0 as 0 and Infinity as null, so the wire guarantee excludes them.
     expect(mergeTree(base, decode(delta))).toEqual({ zero: 0, limit: null });
   });
 });
