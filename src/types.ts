@@ -35,9 +35,8 @@ export interface MergeOptions {
  *   itself); a type already entered on the current path; and depth 10;
  * - dictionary entries: outside open positions, a path through an index
  *   signature's keys, or through a named field such a signature also matches,
- *   is rejected; the dictionary
- *   field itself is checked like any other. Use plain `MergeOptions` for such
- *   paths;
+ *   is rejected; the dictionary field itself is checked like any other. Use
+ *   plain `MergeOptions` for such paths;
  * - an identity field typed `any`, which counts as `string | number`;
  * - runtime compatibility of every variant: a list that may hold `null`
  *   items, or a field that is a list in one variant and an object in another,
@@ -111,11 +110,9 @@ type Join<Path extends string, Key extends string | number> = Path extends ""
 
 // A field's possible values are walked as one set across union variants, so
 // a path appears once and its identity must hold for every possible item.
-type ObjectPaths<T, Atomic, Path extends string, D extends number, Seen> = unknown extends T
+type ObjectPaths<T, Atomic, Path extends string, D extends number, Seen> = [D] extends [never]
   ? OpenPath<Path>
-  : [D] extends [never]
-    ? OpenPath<Path>
-    : VariantPaths<Mergeable<T, Atomic>, Atomic, Path, D, Seen>;
+  : VariantPaths<Mergeable<T, Atomic>, Atomic, Path, D, Seen>;
 
 type VariantPaths<V, Atomic, Path extends string, D extends number, Seen> = [V] extends [never]
   ? never
@@ -207,9 +204,7 @@ type IdentityField<Item> = {
     : [Item] extends [Record<Key, string | number>]
       ? Key
       : never;
-}[DeclaredKey<Item>] extends infer Field
-  ? Field
-  : never;
+}[DeclaredKey<Item>];
 
 // An index signature, template patterns included, is not a field every item
 // holds, and would swallow the declared keys of an open record.
