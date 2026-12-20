@@ -33,8 +33,9 @@ export interface MergeOptions {
  * - open positions, where any continuation and identity passes: an `unknown`
  *   field; the items of an `unknown[]` list (though not fields of the list
  *   itself); a type already entered on the current path; and depth 10;
- * - dictionary entries: a path through an index signature's keys, or through a
- *   named field such a signature also matches, is rejected; the dictionary
+ * - dictionary entries: outside open positions, a path through an index
+ *   signature's keys, or through a named field such a signature also matches,
+ *   is rejected; the dictionary
  *   field itself is checked like any other. Use plain `MergeOptions` for such
  *   paths;
  * - an identity field typed `any`, which counts as `string | number`;
