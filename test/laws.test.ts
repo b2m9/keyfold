@@ -1,14 +1,38 @@
 import fc from "fast-check";
 import { describe, expect, test } from "vite-plus/test";
 import {
+  createDiffer,
   createMerger,
+  DELETE,
   DELETE_TOKEN,
+  KeyfoldDiffError,
   KeyfoldMergeError,
   type Delta,
   type MergeOptions,
 } from "../src/index.js";
-import { fuzz, jsonDelta, mergeOptions, policy, state, validState } from "./fuzz/arbitraries.js";
-import { childPath, isPlain, mentioned } from "./fuzz/model.js";
+import {
+  deepCopy,
+  deepFreeze,
+  evolve,
+  fuzz,
+  jsonDelta,
+  mergeOptions,
+  policy,
+  setField,
+  state,
+  transition,
+  validState,
+} from "./fuzz/arbitraries.js";
+import {
+  childPath,
+  createModel,
+  difference,
+  isPlain,
+  mentioned,
+  representable,
+  sameData,
+  sharingFault,
+} from "./fuzz/model.js";
 
 // Every generated case draws its own policy, so these laws hold across item
 // swaps, wire deletes and wrong-shaped bases, not one fixed configuration.
@@ -123,6 +147,137 @@ describe("laws", () => {
     );
   });
 });
+
+describe("differ laws", () => {
+  test("a diff between representable states folds back into the target", () => {
+    const cases = policy
+      .filter((drawn) => drawn.itemsKeyed)
+      .chain((drawn) => fc.tuple(fc.constant(drawn), transition(drawn)));
+    fc.assert(
+      fc.property(cases, ([drawn, { base, next }]) => {
+        const options = mergeOptions(drawn);
+        const model = createModel(options);
+        deepFreeze(base);
+        deepFreeze(next);
+        const delta = deepFreeze(createDiffer<Tree>(options)(base, next));
+        // The states are JSON-safe under wireDeletes, so the decoded delta must hold too.
+        for (const leg of drawn.wireDeletes ? [delta, decode(delta)] : [delta]) {
+          const result = foldsBack(options, base, next, leg);
+          expect(difference(result, model(base, leg))).toBeUndefined();
+        }
+      }),
+      fuzz,
+    );
+  });
+
+  test("a diff of any pair throws a keyfold error or folds back into the target", () => {
+    const cases = policy.chain((drawn) => {
+      const tree = fc
+        .oneof({ weight: 4, arbitrary: validState(drawn) }, { weight: 1, arbitrary: state })
+        .map((t) => (drawn.wireDeletes ? (JSON.parse(JSON.stringify(t)) as Tree) : t));
+      return fc.tuple(fc.constant(drawn), tree, tree, fc.gen());
+    });
+    fc.assert(
+      fc.property(cases, ([drawn, base, other, g]) => {
+        const options = mergeOptions(drawn);
+        deepFreeze(base);
+        const next = deepFreeze(evolve(options, g, base, other)) as Tree;
+        let delta: Delta<Tree, never, true>;
+        try {
+          delta = createDiffer<Tree>(options)(base, next);
+        } catch (error) {
+          // A representable pair must diff. Which class names which fault is
+          // pinned by the isolated faults below: a fault elsewhere in the tree
+          // could excuse any class here.
+          if (representable(options, base) && representable(options, next)) throw error;
+          if (error instanceof KeyfoldDiffError || error instanceof KeyfoldMergeError) return;
+          throw error;
+        }
+        deepFreeze(delta);
+        foldsBack(options, base, next, delta);
+        if (drawn.wireDeletes && jsonSafe(base) && jsonSafe(next)) {
+          foldsBack(options, base, next, decode(delta));
+        }
+      }),
+      fuzz,
+    );
+  });
+
+  test("an isolated fault throws the error class that names it", () => {
+    const faults = [
+      "root",
+      "keyed object",
+      "delete",
+      "unsafe key",
+      "duplicate",
+      "$delete",
+    ] as const;
+    const cases = policy
+      .filter((drawn) => drawn.itemsKeyed)
+      .chain((drawn) =>
+        fc.tuple(
+          fc.constant(drawn),
+          transition(drawn),
+          fc.constantFrom(...faults),
+          fc.boolean(),
+          fc.boolean(),
+          fc.constantFrom("__proto__", "constructor", "prototype"),
+        ),
+      );
+    fc.assert(
+      fc.property(cases, ([drawn, { base, next }, fault, inItem, token, unsafeKey]) => {
+        const items = next.items as Tree[];
+        const list = items.length > 0 ? items : [(base.items as Tree[])[0]!];
+        // A swapped item is a replacement, whose fields are data, so field
+        // faults land on the root instead.
+        const atItem = inItem && !drawn.itemSwap;
+        const withField = (key: string, value: unknown): Tree => {
+          if (!atItem) return setField(next, key, value);
+          return { ...next, items: [setField(list[0]!, key, value), ...list.slice(1)] };
+        };
+        const faulty: Record<(typeof faults)[number], [unknown, new (message: string) => Error]> = {
+          root: [Object.assign(Object.create({ inherited: true }) as Tree, next), KeyfoldDiffError],
+          "keyed object": [{ ...next, items: { q: 1 } }, KeyfoldDiffError],
+          delete: [
+            withField("label", drawn.wireDeletes && token ? DELETE_TOKEN : DELETE),
+            KeyfoldDiffError,
+          ],
+          "unsafe key": [withField(unsafeKey, 1), KeyfoldDiffError],
+          duplicate: [{ ...next, items: [...list, deepCopy(list[0])] }, KeyfoldMergeError],
+          $delete: [
+            { ...next, items: [setField(list[0]!, "$delete", true), ...list.slice(1)] },
+            KeyfoldMergeError,
+          ],
+        };
+        const [target, expected] = faulty[fault];
+        expect(() => createDiffer<Tree>(mergeOptions(drawn))(base, target as Tree)).toThrow(
+          expected,
+        );
+      }),
+      fuzz,
+    );
+  });
+});
+
+const encode = (delta: unknown) =>
+  JSON.stringify(delta, (_key, value: unknown) => (value === DELETE ? DELETE_TOKEN : value));
+const decode = (delta: unknown) => JSON.parse(encode(delta)) as Delta<Tree, never, true>;
+const jsonSafe = (value: unknown) => sameData(JSON.parse(JSON.stringify(value)), value);
+
+/**
+ * Asserts the round-trip law for one delta: it folds `base`, and any copy of
+ * it, into `next`'s data, keeps `base`'s reference wherever the data did not
+ * change, and leaves nothing more to diff.
+ */
+function foldsBack(options: MergeOptions, base: Tree, next: Tree, delta: Delta<Tree, never, true>) {
+  const merge = createMerger<Tree>(options);
+  const result = merge(base, delta);
+  expect(sameData(result, next), encode(delta)).toBe(true);
+  expect(sharingFault(options, base, result, next)).toBeUndefined();
+  expect(sameData(merge(deepFreeze(deepCopy(base)), delta), next)).toBe(true);
+  expect(Reflect.ownKeys(createDiffer<Tree>(options)(result, next))).toEqual([]);
+  return result;
+}
 
 /**
  * A delta that restates a random subset of the fields and keyed items of a

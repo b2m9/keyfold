@@ -1,12 +1,13 @@
 # @b2m9/keyfold — agent guide
 
 `@b2m9/keyfold` immutably folds partial deltas into plain state trees, with
-identity-keyed list reconciliation. The public contract and limits are in
-`README.md`; the type contract is in `src/types.ts`; the executable laws are in
-`test/laws.test.ts`, next to the executable reference model in
-`test/fuzz/model.ts`, which the fuzz suite compares with the library on every
-generated delta sequence. Read those first. This file records the constraints the
-compiler cannot enforce and how changes are made here.
+identity-keyed list reconciliation, and derives the delta between two states.
+The public contract and limits are in `README.md`; the type contract is in
+`src/types.ts`; the executable laws are in `test/laws.test.ts`, next to the
+executable reference model in `test/fuzz/model.ts`, which the fuzz suite
+compares with the library on every generated delta sequence. Read those first.
+This file records the constraints the compiler cannot enforce and how changes
+are made here.
 
 ## Toolchain
 
@@ -69,13 +70,22 @@ may affect performance; the method is in `docs/benchmarks.md`.
 - **Unsafe keys are never followed.** Recursive object folds ignore
   `__proto__`, `constructor`, and `prototype` from deltas, including when
   deciding whether a container is empty. Never read one to reach that decision.
-- **Never recursively traverse an unmentioned subtree.** Do not add a
-  full-state traversal. Cost still scales with the containers touched: a
-  recursively merged plain object whose result changes is shallow-copied
-  across its own enumerable fields, and keyed reconciliation indexes every
-  delta item, scans every base item, and builds a candidate list; the complete
-  form also indexes the base. Both are deliberate; neither may grow into a
-  state walk.
+- **Never recursively traverse an unmentioned subtree,** or, in the differ, a
+  subtree both states share by reference. Do not add a full-state traversal.
+  Cost still scales with the containers touched: a recursively merged plain
+  object whose result changes is shallow-copied across its own enumerable
+  fields, and keyed reconciliation indexes every delta item, scans every base
+  item, and builds a candidate list; the complete form also indexes the base.
+  Both are deliberate; neither may grow into a state walk.
+- **The differ inverts the fold.** For representable states,
+  `merge(base, diff(base, next))` holds `next`'s data and keeps `base`'s
+  reference wherever the data did not change. The differ reads only where
+  references differ. It compares replacements by data, its one deliberate
+  opening of a boundary, and still never interprets operators inside one. A
+  patch list only updates and appends; any lost identity or move uses
+  `{ $all }`. It emits only `DELETE`, and throws `KeyfoldDiffError` only for a
+  changed value it cannot encode. A semantic change to the fold updates the
+  differ and the round-trip law with it.
 
 ## Design principles
 

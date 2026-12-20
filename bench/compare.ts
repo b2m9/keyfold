@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { createMerger } from "@b2m9/keyfold";
 import { environment, keyfoldAdapter, positive, timeOps, trajectory, verify } from "./measure.ts";
-import { workloads } from "./workloads.ts";
+import { completeLists, workloads } from "./workloads.ts";
 
 const LIMIT = 1.1;
 
@@ -27,6 +27,20 @@ const time = positive("time", values.time);
 const baselineModule = (await import(
   pathToFileURL(resolve(values.baseline)).href
 )) as typeof import("@b2m9/keyfold");
+// Releases before `{ $all }` merge the wrapper as an object instead of throwing,
+// so the probe checks the result's shape. Only a missing capability skips W6:
+// a wrong result on a capable baseline still fails `verify`.
+const foldsAll = (() => {
+  try {
+    const merge = baselineModule.createMerger<{ items: { id: number }[] }>({
+      keyBy: { items: "id" },
+    });
+    return Array.isArray(merge({ items: [{ id: 1 }] }, { items: { $all: [] } }).items);
+  } catch (error) {
+    if (error instanceof baselineModule.KeyfoldMergeError) return false;
+    throw error;
+  }
+})();
 const pair = {
   candidate: keyfoldAdapter(createMerger),
   baseline: keyfoldAdapter(baselineModule.createMerger),
@@ -38,8 +52,8 @@ const median = (sorted: readonly number[]) => {
 };
 
 const rows: string[] = [];
-for (const w of workloads) {
-  const expected = trajectory(w);
+for (const w of foldsAll ? [...workloads, ...completeLists] : workloads) {
+  const expected = w.expected?.() ?? trajectory(w);
   const steps = Object.entries(pair).map(([name, adapt]) => {
     const step = adapt(w);
     verify(name, w, step, expected);
@@ -70,4 +84,4 @@ regresses when its median ratio is above ${LIMIT.toFixed(2)}.
 
 | workload | median ratio | range | speed-up | verdict |
 | --- | ---: | ---: | ---: | --- |
-${rows.join("\n")}`);
+${rows.join("\n")}${foldsAll ? "" : "\n\nW6 skipped: the baseline cannot fold `{ $all }`."}`);

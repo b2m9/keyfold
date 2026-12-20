@@ -17,6 +17,11 @@ export interface Workload {
    * microseconds is batched so the clock read stays negligible beside it.
    */
   batch: number;
+  /**
+   * The full trajectory, base first, for a workload the reference reducer
+   * cannot run. Verification reads every adjacent pair of frames.
+   */
+  expected?: () => Obj[];
 }
 
 function rng(seed: number) {
@@ -203,3 +208,43 @@ const stream: Workload = {
 };
 
 export const workloads = [updateOne, churn, deepConfig, restated, stream];
+
+// --- complete list: one { $all } over the 10k catalog (workload 6) ---------
+
+const front = Array.from({ length: 10 }, (_, k) => item(LIST_SIZE + k, rng(100 + k)));
+const patched = new Set(Array.from({ length: 50 }, (_, k) => `sku-${k * 199 + 1}`));
+const omitted = new Set(Array.from({ length: 10 }, (_, k) => `sku-${k * 997 + 7}`));
+// The last 10 base items move to the front, behind the inserts; the rest keep
+// their order, minus the omitted ones.
+const declaredOrder = (items: Obj[]) =>
+  [...items.slice(-10), ...items.slice(0, -10)].filter((it) => !omitted.has(it.id as string));
+
+const completeList: Workload = {
+  name: "W6 complete list over 10k",
+  batch: 1,
+  base: catalog,
+  keyBy: { items: "id" },
+  steps: deepFreeze([
+    {
+      items: {
+        $all: [
+          ...front,
+          ...declaredOrder(catalogBase.items as Obj[]).map((it) => {
+            const id = it.id as string;
+            return patched.has(id) ? { id, quantity: 99 } : id;
+          }),
+        ],
+      },
+    },
+  ]),
+  expected: () => {
+    const base = catalog();
+    const items = declaredOrder(base.items as Obj[]).map((it) =>
+      patched.has(it.id as string) ? { ...it, quantity: 99 } : it,
+    );
+    return [base, { ...base, items: [...front, ...items] }];
+  },
+};
+
+/** Workloads the reference reducer cannot run, so only compare.ts times them. */
+export const completeLists: readonly Workload[] = [completeList];

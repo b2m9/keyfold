@@ -1,4 +1,4 @@
-import { createMerger, DELETE, type Delta, type MergeOptions } from "../src/index.js";
+import { createDiffer, createMerger, DELETE, type Delta, type MergeOptions } from "../src/index.js";
 
 interface Shape {
   required: string;
@@ -138,3 +138,31 @@ const keyedAny = createMerger<{ tags: string[]; models: Model[] }, Model>({
 keyedAny({ tags: [], models: [] }, { tags: { $all: ["a"] } });
 // @ts-expect-error atomic elements have no complete-list form
 keyedAny({ tags: [], models: [] }, { models: { $all: [] } });
+
+// A differ widens where a merger narrows: only options whose static type rules
+// out keyBy promise output without complete lists.
+const unkeyedDiff = createDiffer<Shape>({ wireDeletes: true });
+export const unkeyedDelta: Delta<Shape> = unkeyedDiff(shape, shape);
+createMerger<Shape>({ wireDeletes: true })(shape, unkeyedDiff(shape, shape));
+
+const keyedDiff = createDiffer<Shape>({ keyBy: { items: "id" } });
+keyedMerge(shape, keyedDiff(shape, shape));
+// @ts-expect-error a keyed differ may emit complete lists
+export const keyedDelta: Delta<Shape> = keyedDiff(shape, shape);
+
+export const widenedDelta: Delta<Shape, never, true> = createDiffer<Shape>(widened)(shape, shape);
+// @ts-expect-error a widened differ may still carry keyBy, so it may emit complete lists
+export const widenedPlain: Delta<Shape> = createDiffer<Shape>(widened)(shape, shape);
+
+createMerger<Shape>(declared)(shape, createDiffer<Shape>(declared)(shape, shape));
+const declaredUnkeyed = { replace: ["nested"] } satisfies MergeOptions;
+createMerger<Shape>(declaredUnkeyed)(shape, createDiffer<Shape>(declaredUnkeyed)(shape, shape));
+
+export function forwardDiffer(options?: MergeOptions) {
+  return createDiffer<Shape>(options);
+}
+export const inferredDiffer: ReturnType<typeof createDiffer<Shape>> = createDiffer<Shape>(widened);
+
+export function roundTrip<T>(options: { keyBy: Record<string, string> }, base: T, next: T): T {
+  return createMerger<T>(options)(base, createDiffer<T>(options)(base, next));
+}
