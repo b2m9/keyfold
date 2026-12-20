@@ -3,9 +3,9 @@
 `@b2m9/keyfold` immutably folds partial deltas into plain state trees, with
 identity-keyed list reconciliation, and derives the delta between two states.
 The public contract and limits are in `README.md`; the type contract is in
-`src/types.ts`; the executable laws are in `test/laws.test.ts`, next to the
-executable reference model in `test/fuzz/model.ts`, which the fuzz suite
-compares with the library on every generated delta sequence. Read those first.
+`src/types.ts`; the executable invariants are in `test/invariants.test.ts`,
+next to the executable reference model in `test/fuzz/model.ts`, which the fuzz
+suite compares with the library on every generated delta sequence. Read those first.
 This file records the constraints the compiler cannot enforce and how changes
 are made here.
 
@@ -85,7 +85,7 @@ may affect performance; the method is in `docs/benchmarks.md`.
   patch list only updates and appends; any lost identity or move uses
   `{ $all }`. It emits only `DELETE`, and throws `KeyfoldDiffError` only for a
   changed value it cannot encode. A semantic change to the fold updates the
-  differ and the round-trip law with it.
+  differ and the round-trip guarantee with it.
 
 ## Design principles
 
@@ -100,8 +100,8 @@ or RFC 7396 implementation.
 - Keep runtime behavior and `Delta<T>` honest about their different limits;
   do not claim static guarantees for path strings, keyed-array policy, parsed
   wire data, or complete inserted items.
-- Preserve focused regression tests at semantic boundaries, and extend the law
-  tests when a change affects a library-wide invariant.
+- Preserve focused regression tests at semantic boundaries, and extend the
+  invariant tests when a change affects the whole library.
 - A semantic change updates the reference model and its generators with the
   code.
 

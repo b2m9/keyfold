@@ -154,7 +154,7 @@ A change that no delta can carry throws `KeyfoldDiffError` (see Errors); send a 
 
 ### `createMerger<T, Atomic = never>(options?)`
 
-Creates a reusable `(base: T, delta: Delta<T, Atomic>) => T` function. When the static type of `options` carries `keyBy`, the delta type is `Delta<T, Atomic> | Delta<T, Atomic, true>`, which also admits complete lists (see Guardrails); the union keeps a generic wrapper that passes a plain `Delta<T>` compiling.
+Creates a reusable `(base: T, delta: Delta<T, Atomic>) => T` function. When the static type of `options` carries `keyBy`, the delta type is `Delta<T, Atomic> | Delta<T, Atomic, true>`, which also admits complete lists (see Limits); the union keeps a generic wrapper that passes a plain `Delta<T>` compiling.
 
 The delta must be a plain object: the top level is not a field, so it is always an object merge, never a replacement or an operator. Any other delta, including `null`, an array, `DELETE`, `DELETE_TOKEN`, `undefined`, or a class instance, throws `KeyfoldMergeError` before any work. `Delta<T>` cannot fully enforce this for an untyped merger, a structurally loose `T`, or parsed JSON, so the runtime check is the guarantee.
 
@@ -294,7 +294,7 @@ All configuration is validated when the merger is created: bad grammar, reserved
 - A merge that changes nothing returns the base reference. Merged values count as unchanged when the recursive fold produces no change; wholesale replacements count as unchanged when `Object.is(base, delta)`, which for objects and arrays means the very same reference.
 - A differ inverts the fold. Fix the options, `merge = createMerger(options)` and `diff = createDiffer(options)`. For representable `base` and `next`, `diff(base, next)` returns a delta `d`, and `merge(b, d)` holds the same data as `next` for any `b` that holds the same data as `base`. Wherever `next` holds the same data as `base`, `merge(base, d)` holds `base`'s value by reference: at an object field, at a keyed item matched by identity, and at a replacement as a whole. With `wireDeletes` and JSON-safe states, both hold for the delta decoded from its JSON encoding too. The terms:
   - Two values hold the **same data** when they are equal under `Object.is`, arrays of equal length with the same data at each index, or plain records whose own enumerable fields that do not hold `undefined` match by key and hold the same data. A non-plain object holds the same data only as itself. This is looser than strict deep equality: `{ a: undefined }` and `{}` hold the same data, inside a replaced value too.
-  - A state is **representable** when it is ordinary data (see Guardrails: plain records and plain arrays) whose root is a plain object; every keyed path holds a list a merge accepts as a base, or a value that is neither an array nor a plain object; and no object field the fold interprets holds `DELETE` (or `DELETE_TOKEN` with `wireDeletes`) or is named `__proto__`, `constructor` or `prototype`.
+  - A state is **representable** when it is ordinary data (see Limits: plain records and plain arrays) whose root is a plain object; every keyed path holds a list a merge accepts as a base, or a value that is neither an array nor a plain object; and no object field the fold interprets holds `DELETE` (or `DELETE_TOKEN` with `wireDeletes`) or is named `__proto__`, `constructor` or `prototype`.
 
   Prototypes are not carried: a record in `next` arrives with whatever prototype the merge gives its container. Outside representable states the differ throws `KeyfoldDiffError` or `KeyfoldMergeError` for what it detects, and nothing more is promised.
 
@@ -302,7 +302,7 @@ All configuration is validated when the merger is created: bad grammar, reserved
 
 Once a replacement boundary is reached, replaced values, unkeyed arrays, and non-plain objects are taken as-is and their contents are never traversed or sanitized; that is what keeps replacement cheap. A `DELETE` or `$delete` inside such a value is not an operator, just data the caller put there. Before an `items[]` boundary, reconciliation still runs its normal item-shape, identity, uniqueness and tombstone checks, since that is what decides which item is being replaced.
 
-## Guardrails
+## Limits
 
 `keyfold` folds one authoritative delta into a state tree. It is last-delta-wins: not a CRDT, operational transform, store, normalized cache, schema validator, or persistence layer.
 
