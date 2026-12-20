@@ -25,8 +25,9 @@ const UNMENTIONED = Symbol("unmentioned");
  * The delta must be a plain object; anything else throws `KeyfoldMergeError`.
  *
  * Options whose static type carries `keyBy` admit `{ $all: [...] }` complete
- * lists in the delta type. Declare them with `satisfies MergeOptions` rather
- * than a `MergeOptions` annotation, which makes `keyBy` optional.
+ * lists in the delta type. Declare them with `satisfies MergeOptions` or
+ * `satisfies CheckedMergeOptions<State>` rather than an annotation, which
+ * makes `keyBy` optional.
  */
 export function createMerger<T, Atomic = never>(
   options: MergeOptions & { readonly keyBy: NonNullable<MergeOptions["keyBy"]> },
