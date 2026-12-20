@@ -241,12 +241,17 @@ const options = {
 const merge = createMerger<State>(options);
 ```
 
-In a fresh object literal declared this way, each written path names a position of `T` with the right shape where the state gives finite field names, and each identity is a declared required `string | number` field of every non-nullish item type at that path. It does not cover:
+In a fresh object literal declared this way, each written path names a position of `T` with the right shape, as far as the state gives named fields. Each identity at a named list is a declared, required `string | number` field of every non-nullish item type at that path. It does not cover:
 
 - consistency between policies, which the factories validate when created;
 - spreads, computed strings, and options not declared with `satisfies`;
-- positions under an open field, a repeated type or depth 10, where any continuation passes (see Paths);
-- a dictionary key, whose template also matches dots, so `"byId.a.b.rows"` can pass where the state has `byId: Record<string, …>`, though the suffix and identity stay checked;
+- open positions, where any continuation and identity passes (see Paths):
+  - an `unknown` field;
+  - the items of an `unknown[]` list (though not fields of the list itself);
+  - an index signature's keys, including a named field the same signature also matches;
+  - a type already entered on the current path;
+  - depth 10;
+- an identity field typed `any`, which counts as `string | number`;
 - runtime compatibility of every variant: a list that may hold `null` items, or a field that is a list in one variant and an object in another, is accepted and can still throw at merge.
 
 The check costs compile time that grows with the state's width and depth. For a state too wide and deep for the compiler, which reports TS2589, declare plain `MergeOptions` instead; an untyped or `any` `T` gets plain `MergeOptions` too. The type is erased at runtime, and the factories still validate every path when created.
@@ -309,7 +314,7 @@ There are no wildcards, indices, root tokens, or escaping. Properties containing
 
 All configuration is validated when the merger is created: bad grammar, reserved names, duplicates, `[]` segments under lists that have no key, policies made unreachable by a broader `replace`, and a path that is both keyed and replaced all throw. Those checks see only the paths, never `T` or runtime data.
 
-Paths declared with `CheckedMergeOptions<T>` are also checked against `T` at compile time (see API), while consistency between policies and anything about runtime data stay runtime checks. A position the type leaves open accepts any continuation: an `unknown` field, a type already entered on the current path, and anything below depth 10. With `interface Tree { id: string; children: Tree[] }`, a misspelled `chlidren` is rejected but `children[].chlidren` passes. A dictionary key also matches dots, so `"byId.a.b.rows"` passes for `byId: Record<string, …>`, while the suffix and identity stay checked.
+Paths declared with `CheckedMergeOptions<T>` are also checked against `T` at compile time (see API), while consistency between policies and anything about runtime data stay runtime checks. A position the type leaves open accepts any continuation and identity: an `unknown` field, the items of an `unknown[]` list, an index signature's keys, a type already entered on the current path, and anything below depth 10. With `interface Tree { id: string; children: Tree[] }`, a misspelled `chlidren` is rejected but `children[].chlidren` passes. A dictionary entry is open: for `byId: Record<string, …>`, `byId` is checked but `byId.k1.rows` and its identity are not.
 
 ## Semantics
 
@@ -346,7 +351,7 @@ Validating wire input is the caller's job. `keyfold` checks that the delta itsel
 
 A differ reads only where `base` and `next` differ by reference, never a subtree they share, and pays for what it visits. An object costs its own fields on both sides. A keyed list is indexed in full on both sides, reading every item's identity, though a shared item's payload is skipped. New content at interpreted positions is read and copied into the delta. Replacements, unkeyed arrays and unsafe-named fields are compared by data where their references differ, which can read both values in full: this is the one boundary the differ opens, which the merge never does, and it still interprets no operator inside one.
 
-`Delta<T>` cannot know which arrays are keyed. It admits `$delete` on object array items, then runtime policy decides whether that operator is meaningful. A merger whose options literally carry `keyBy` also takes `Delta<T, Atomic, true>`, which admits `{ $all: [...] }` at every array of object elements, unless the element type is wholly `Atomic` or a known opaque type. Like `$delete`, it cannot say which arrays are keyed or whether each entry is a plain item, so the runtime checks every entry; at an unkeyed path the runtime takes it as data and replaces the array with an object. That needs a static options type that requires `keyBy`: declare options with `satisfies MergeOptions` or `satisfies CheckedMergeOptions<T>` rather than an annotation, which makes `keyBy` optional, or narrow dynamic ones and pass `{ ...opts, keyBy: opts.keyBy }`. Fresh literal paths are checked against the state only with `CheckedMergeOptions`, and only where the state gives finite field names. Likewise, the type cannot prove that a newly inserted keyed item or a wholesale replacement contains every field your application needs.
+`Delta<T>` cannot know which arrays are keyed. It admits `$delete` on object array items, then runtime policy decides whether that operator is meaningful. A merger whose options literally carry `keyBy` also takes `Delta<T, Atomic, true>`, which admits `{ $all: [...] }` at every array of object elements, unless the element type is wholly `Atomic` or a known opaque type. Like `$delete`, it cannot say which arrays are keyed or whether each entry is a plain item, so the runtime checks every entry; at an unkeyed path the runtime takes it as data and replaces the array with an object. That needs a static options type that requires `keyBy`: declare options with `satisfies MergeOptions` or `satisfies CheckedMergeOptions<T>` rather than an annotation, which makes `keyBy` optional, or narrow dynamic ones and pass `{ ...opts, keyBy: opts.keyBy }`. Fresh literal paths are checked against the state only with `CheckedMergeOptions`, and only as far as the state gives named fields. Likewise, the type cannot prove that a newly inserted keyed item or a wholesale replacement contains every field your application needs.
 
 Identity fields are the caller's central responsibility: they must remain stable and unique within each list. Two names are reserved in exchange: `$delete` cannot be a real field on keyed entities, and with `wireDeletes: true` the string `"@@keyfold/delete"` can no longer be stored at an interpreted object-field position, though it stays ordinary data inside a replacement or an unkeyed array. Field deletes over JSON also require both ends to speak that protocol; a third-party producer needs a translation layer.
 

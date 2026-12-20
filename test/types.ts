@@ -346,6 +346,55 @@ export const n5 = { keyBy: { "byId.7.rows": "id" } } satisfies Checked<{
   byId: Record<number, { rows: { id: number }[] }>;
 }>;
 
+// Keys are compared by runtime spelling, so variants that agree on `0` and `"0"` pass.
+export const n6 = { keyBy: { rows: "0" } } satisfies Checked<{
+  rows: ({ 0: string; tag: "a" } | { "0": string; tag: "b" })[];
+}>;
+export const n7 = { keyBy: { "0": "id" } } satisfies Checked<
+  { 0: { id: number }[] } | { "0": { id: string }[] }
+>;
+// An `any` identity counts as `string | number`.
+export const anyIdentity = { keyBy: { rows: "id" } } satisfies Checked<{ rows: { id: any }[] }>;
+
+// A dictionary entry is open, even where a named variant shares its key.
+type Dictionaries = {
+  byId: Record<string, { rows: { id: string }[] }> | { fixed: { rows: { slug: string }[] } };
+};
+export const d1 = {
+  keyBy: { "byId.fixed.rows": "id", "byId.k.rows": "id" },
+} satisfies Checked<Dictionaries>;
+// Overlapping key patterns are open as well, not reasoned about.
+export const d6 = { keyBy: { "m.axb.rows": "id" } } satisfies Checked<{
+  m:
+    | { [k: `a${string}`]: { rows: { id: string }[] } }
+    | { [k: `${string}b`]: { rows: { slug: string }[] } };
+}>;
+// @ts-expect-error the path to a dictionary is still checked
+export const d2 = { keyBy: { "byid.k.rows": "id" } } satisfies Checked<Dictionaries>;
+declare const brand: unique symbol;
+type SlugRows = { rows: { slug: string }[] };
+// @ts-expect-error a symbol field does not stand in for a missing identity
+export const d3 = { keyBy: { rows: "id" } } satisfies Checked<SlugRows & { [brand]?: unknown }>;
+// @ts-expect-error a numeric dictionary does not absorb "fixed", so it stays checked
+export const d4 = { keyBy: { "m.fixed.rows": "id" } } satisfies Checked<{
+  m: Record<number, unknown> | { fixed: SlugRows };
+}>;
+// @ts-expect-error nor does it hold a missing field
+export const d5 = { replace: ["m.fixed.missing"] } satisfies Checked<{
+  m: Record<number, unknown> | { fixed: SlugRows };
+}>;
+
+// The items of an open list are open, but the list itself is still a list.
+// @ts-expect-error rows is a list, so rows.parts names nothing
+export const o1 = { keyBy: { "rows.parts": "id" } } satisfies Checked<{ rows: unknown[] }>;
+// @ts-expect-error a keyBy path cannot end in []
+export const o2 = { keyBy: { "rows[]": "id" } } satisfies Checked<{ rows: unknown[] }>;
+export const o3 = {
+  keyBy: { rows: "anything", "rows[].parts": "id" },
+  replace: ["rows[]", "rows[].x.y"],
+} satisfies Checked<{ rows: unknown[] }>;
+export const o4 = { keyBy: { rows: "k", "rows[].a.b": "c" } } satisfies Checked<{ rows: any[] }>;
+
 // A repeated type is open below its first visit, so recursion past it passes.
 interface Graph {
   id: string;
@@ -387,15 +436,22 @@ createMerger<Board>(unchecked);
 // A declared checked value forwards to both factories, template patterns included.
 type OpenState = { rows: { id: string }[]; meta: unknown };
 type Dictionary = { byId: Record<string, { rows: { id: number }[] }> };
+type OpenList = { rows: unknown[] };
 declare const openOptions: CheckedMergeOptions<OpenState>;
 declare const treeOptions: CheckedMergeOptions<Tree>;
 declare const dictionaryOptions: CheckedMergeOptions<Dictionary>;
+declare const dictionariesOptions: CheckedMergeOptions<Dictionaries>;
+declare const openListOptions: CheckedMergeOptions<OpenList>;
 createMerger<OpenState>(openOptions);
 createDiffer<OpenState>(openOptions);
 createMerger<Tree>(treeOptions);
 createDiffer<Tree>(treeOptions);
 createMerger<Dictionary>(dictionaryOptions);
 createDiffer<Dictionary>(dictionaryOptions);
+createMerger<Dictionaries>(dictionariesOptions);
+createDiffer<Dictionaries>(dictionariesOptions);
+createMerger<OpenList>(openListOptions);
+createDiffer<OpenList>(openListOptions);
 export function wrap<T>(options: CheckedMergeOptions<T>) {
   createDiffer<T>(options);
   return createMerger<T>(options);

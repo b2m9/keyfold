@@ -24,17 +24,18 @@ export interface MergeOptions {
  * written `const options = { ... } satisfies CheckedMergeOptions<State>`.
  *
  * In a fresh object literal, each written path names a position of `T` with
- * the right shape where the state gives finite field names, and each identity
- * is a declared required `string | number` field of every non-nullish item
- * type at that path. It does not cover:
+ * the right shape, as far as the state gives named fields. Each identity at a
+ * named list is a declared, required `string | number` field of every
+ * non-nullish item type at that path. It does not cover:
  *
  * - consistency between policies, which the factories validate when created;
  * - spreads, computed strings, and options not declared with `satisfies`;
- * - positions under an open field, a repeated type or depth 10, where any
- *   continuation passes;
- * - a dictionary key, whose template also matches dots, so `"byId.a.b.rows"`
- *   can pass where the state has `byId: Record<string, …>`, though the suffix
- *   and identity stay checked;
+ * - open positions, where any continuation and identity passes: an `unknown`
+ *   field; the items of an `unknown[]` list (though not fields of the list
+ *   itself); an index signature's keys, including a named field the same
+ *   signature also matches; a type already entered on the current path; and
+ *   depth 10;
+ * - an identity field typed `any`, which counts as `string | number`;
  * - runtime compatibility of every variant: a list that may hold `null`
  *   items, or a field that is a list in one variant and an object in another,
  *   is accepted and can still throw at merge;
@@ -95,6 +96,12 @@ type ReplacePath<E> = E extends PolicyPathEntry<infer Path, unknown> ? Path : ne
 
 type PolicyPath<T, Atomic> = ObjectPaths<T, Atomic, "", 10, never>;
 
+// An open element is still inside a list: only the items are open, and `[]`
+// itself can be replaced but not keyed.
+type OpenItem<Path extends string> =
+  | PolicyPathEntry<Path, never>
+  | PolicyPathEntry<`${Path}.${string}`, string>;
+
 type Join<Path extends string, Key extends string | number> = Path extends ""
   ? `${Key}`
   : `${Path}.${Key}`;
@@ -115,7 +122,7 @@ type VariantPaths<V, Atomic, Path extends string, D extends number, Seen> = [V] 
 type FieldsOf<V, Atomic, Path extends string, D extends number, Seen> = [V] extends [never]
   ? never
   : {
-      [Key in VariantKey<V>]-?: `${Key}` extends Unaddressable
+      [Key in VariantKey<V>]-?: Key extends Unaddressable
         ? never
         : FieldPaths<
             Exclude<ValueAt<V, Key>, null | undefined>,
@@ -132,12 +139,24 @@ type Mergeable<T, Atomic> = T extends unknown
     : never
   : never;
 type Unseen<V, Seen> = V extends unknown ? (true extends IsSeen<V, Seen> ? never : V) : never;
-type VariantKey<V> = V extends unknown ? keyof V & (string | number) : never;
-type ValueAt<V, Key> = V extends unknown ? (Key extends keyof V ? V[Key] : never) : never;
+// Keys are compared by their runtime spelling, as the merge reads them, so `0`
+// and `"0"` are one field.
+type VariantKey<V> = V extends unknown ? Spelling<keyof V> : never;
+type Spelling<Key> = Key extends string | number ? `${Key}` : never;
+// An index signature's keys are open, like an unknown field: which named fields
+// a pattern covers is not decided here, so a named field the signature absorbs
+// is open too. A named key reads only the field it spells.
+type ValueAt<V, Key extends string> =
+  {} extends Record<Key, never>
+    ? unknown
+    : V extends unknown
+      ? Key extends keyof Named<V>
+        ? Named<V>[Key]
+        : never
+      : never;
+type Named<V> = { [K in keyof V as Spelling<K>]: V[K] };
 
 // The path grammar has no escaping, and the merger rejects reserved names.
-// Names are tested by their string spelling: a numeric key such as `1.5` is a
-// dotted path at runtime.
 type Unaddressable =
   | ""
   | `${string}${"." | "[" | "]"}${string}`
@@ -158,7 +177,7 @@ type ElementOf<Value> = Value extends readonly (infer Item)[] ? Item : never;
 type ItemPaths<Item, Atomic, Path extends string, D extends number, Seen> = [Item] extends [never]
   ? never
   : unknown extends Item
-    ? OpenPath<Path>
+    ? PolicyPathEntry<Path, string> | OpenItem<`${Path}[]`>
     : [IsMergeable<Item, Atomic>] extends [true]
       ? | PolicyPathEntry<Path, IdentityField<Item>>
         | PolicyPathEntry<`${Path}[]`, never>
@@ -179,10 +198,10 @@ type IsSeenOne<T, Seen> = Seen extends unknown
  * the merge throws on an item without its identity.
  */
 type IdentityField<Item> = {
-  [Key in DeclaredKey<Item>]-?: `${Key}` extends Unaddressable | "$delete"
+  [Key in DeclaredKey<Item>]-?: Key extends Unaddressable | "$delete"
     ? never
     : [Item] extends [Record<Key, string | number>]
-      ? `${Key}`
+      ? Key
       : never;
 }[DeclaredKey<Item>] extends infer Field
   ? Field
@@ -191,13 +210,7 @@ type IdentityField<Item> = {
 // An index signature, template patterns included, is not a field every item
 // holds, and would swallow the declared keys of an open record.
 type DeclaredKey<T> = keyof {
-  [
-    Key in keyof T as {} extends Record<Key, never>
-      ? never
-      : Key extends string | number
-        ? Key
-        : never
-  ]: 0;
+  [Key in keyof T as {} extends Record<Key, never> ? never : Spelling<Key>]: 0;
 };
 
 type IsMergeable<Value, Atomic> = Value extends Atomic
