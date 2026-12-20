@@ -316,6 +316,7 @@ export const r3 = { keyBy: { rows: "constructor" } } satisfies Checked<{
 export const r4 = { keyBy: { rows: "id.x" } } satisfies Checked<{
   rows: { "id.x": string; id: string }[];
 }>;
+// @ts-expect-error a dictionary entry is not addressable in a checked declaration
 export const r5 = { keyBy: { "byId.k1.rows": "id" } } satisfies Checked<{
   byId: Record<string, { rows: { id: number }[] }>;
 }>;
@@ -342,6 +343,7 @@ export const n4 = { keyBy: { "0.rows": "id", rows: "0" } } satisfies Checked<{
   0: { rows: { id: string }[] };
   rows: { 0: string }[];
 }>;
+// @ts-expect-error nor is a numeric dictionary entry
 export const n5 = { keyBy: { "byId.7.rows": "id" } } satisfies Checked<{
   byId: Record<number, { rows: { id: number }[] }>;
 }>;
@@ -356,18 +358,31 @@ export const n7 = { keyBy: { "0": "id" } } satisfies Checked<
 // An `any` identity counts as `string | number`.
 export const anyIdentity = { keyBy: { rows: "id" } } satisfies Checked<{ rows: { id: any }[] }>;
 
-// A dictionary entry is open, even where a named variant shares its key.
+// Dictionary entries are not addressable, nor is a named field a dictionary key also matches.
 type Dictionaries = {
   byId: Record<string, { rows: { id: string }[] }> | { fixed: { rows: { slug: string }[] } };
 };
-export const d1 = {
-  keyBy: { "byId.fixed.rows": "id", "byId.k.rows": "id" },
-} satisfies Checked<Dictionaries>;
-// Overlapping key patterns are open as well, not reasoned about.
+// @ts-expect-error fixed shares its position with the string index
+export const d1 = { keyBy: { "byId.fixed.rows": "slug" } } satisfies Checked<Dictionaries>;
+// @ts-expect-error template dictionary entries are not addressable
 export const d6 = { keyBy: { "m.axb.rows": "id" } } satisfies Checked<{
   m:
     | { [k: `a${string}`]: { rows: { id: string }[] } }
     | { [k: `${string}b`]: { rows: { slug: string }[] } };
+}>;
+// A template key matches dots, so it must not open a named sibling it does not cover.
+type Entries = Record<`${string}_entry`, unknown>;
+// @ts-expect-error a typo under a named sibling of a template-keyed dictionary
+export const d7 = { keyBy: { "data.order.itmes_entry": "id" } } satisfies Checked<{
+  data: Entries & { order: { items_entry: { id: string }[] } };
+}>;
+export const d8 = { keyBy: { "data.order.items_entry": "id" } } satisfies Checked<{
+  data: Entries & { order: { items_entry: { id: string }[] } };
+}>;
+// The dictionary field itself stays addressable.
+export const d9 = { replace: ["m", "s"] } satisfies Checked<{
+  m: Record<number, { rows: { id: string }[] }>;
+  s: Record<string, unknown>;
 }>;
 // @ts-expect-error the path to a dictionary is still checked
 export const d2 = { keyBy: { "byid.k.rows": "id" } } satisfies Checked<Dictionaries>;

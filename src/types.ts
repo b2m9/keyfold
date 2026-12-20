@@ -32,9 +32,11 @@ export interface MergeOptions {
  * - spreads, computed strings, and options not declared with `satisfies`;
  * - open positions, where any continuation and identity passes: an `unknown`
  *   field; the items of an `unknown[]` list (though not fields of the list
- *   itself); an index signature's keys, including a named field the same
- *   signature also matches; a type already entered on the current path; and
- *   depth 10;
+ *   itself); a type already entered on the current path; and depth 10;
+ * - dictionary entries: a path through an index signature's keys, or through a
+ *   named field such a signature also matches, is rejected; the dictionary
+ *   field itself is checked like any other. Use plain `MergeOptions` for such
+ *   paths;
  * - an identity field typed `any`, which counts as `string | number`;
  * - runtime compatibility of every variant: a list that may hold `null`
  *   items, or a field that is a list in one variant and an object in another,
@@ -119,18 +121,24 @@ type VariantPaths<V, Atomic, Path extends string, D extends number, Seen> = [V] 
   : | (true extends IsSeen<V, Seen> ? OpenPath<Path> : never)
     | FieldsOf<Unseen<V, Seen>, Atomic, Path, D, Seen>;
 
+// An index signature's keys are not offered: a template can match dots, so its
+// pattern would also match paths into named siblings, and which named fields a
+// pattern covers is not decided here. A named field the signature absorbs goes
+// with it.
 type FieldsOf<V, Atomic, Path extends string, D extends number, Seen> = [V] extends [never]
   ? never
   : {
       [Key in VariantKey<V>]-?: Key extends Unaddressable
         ? never
-        : FieldPaths<
-            Exclude<ValueAt<V, Key>, null | undefined>,
-            Atomic,
-            Join<Path, Key>,
-            Depth[D],
-            Seen | V
-          >;
+        : {} extends Record<Key, never>
+          ? never
+          : FieldPaths<
+              Exclude<ValueAt<V, Key>, null | undefined>,
+              Atomic,
+              Join<Path, Key>,
+              Depth[D],
+              Seen | V
+            >;
     }[VariantKey<V>];
 
 type Mergeable<T, Atomic> = T extends unknown
@@ -143,17 +151,12 @@ type Unseen<V, Seen> = V extends unknown ? (true extends IsSeen<V, Seen> ? never
 // and `"0"` are one field.
 type VariantKey<V> = V extends unknown ? Spelling<keyof V> : never;
 type Spelling<Key> = Key extends string | number ? `${Key}` : never;
-// An index signature's keys are open, like an unknown field: which named fields
-// a pattern covers is not decided here, so a named field the signature absorbs
-// is open too. A named key reads only the field it spells.
-type ValueAt<V, Key extends string> =
-  {} extends Record<Key, never>
-    ? unknown
-    : V extends unknown
-      ? Key extends keyof Named<V>
-        ? Named<V>[Key]
-        : never
-      : never;
+// A named key reads only the field it spells.
+type ValueAt<V, Key extends string> = V extends unknown
+  ? Key extends keyof Named<V>
+    ? Named<V>[Key]
+    : never
+  : never;
 type Named<V> = { [K in keyof V as Spelling<K>]: V[K] };
 
 // The path grammar has no escaping, and the merger rejects reserved names.

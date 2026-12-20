@@ -248,9 +248,9 @@ In a fresh object literal declared this way, each written path names a position 
 - open positions, where any continuation and identity passes (see Paths):
   - an `unknown` field;
   - the items of an `unknown[]` list (though not fields of the list itself);
-  - an index signature's keys, including a named field the same signature also matches;
   - a type already entered on the current path;
   - depth 10;
+- dictionary entries: a path through an index signature's keys, or through a named field such a signature also matches, is rejected; the dictionary field itself is checked like any other. Use plain `MergeOptions` for such paths;
 - an identity field typed `any`, which counts as `string | number`;
 - runtime compatibility of every variant: a list that may hold `null` items, or a field that is a list in one variant and an object in another, is accepted and can still throw at merge.
 
@@ -314,7 +314,7 @@ There are no wildcards, indices, root tokens, or escaping. Properties containing
 
 All configuration is validated when the merger is created: bad grammar, reserved names, duplicates, `[]` segments under lists that have no key, policies made unreachable by a broader `replace`, and a path that is both keyed and replaced all throw. Those checks see only the paths, never `T` or runtime data.
 
-Paths declared with `CheckedMergeOptions<T>` are also checked against `T` at compile time (see API), while consistency between policies and anything about runtime data stay runtime checks. A position the type leaves open accepts any continuation and identity: an `unknown` field, the items of an `unknown[]` list, an index signature's keys, a type already entered on the current path, and anything below depth 10. With `interface Tree { id: string; children: Tree[] }`, a misspelled `chlidren` is rejected but `children[].chlidren` passes. A dictionary entry is open: for `byId: Record<string, …>`, `byId` is checked but `byId.k1.rows` and its identity are not.
+Paths declared with `CheckedMergeOptions<T>` are also checked against `T` at compile time (see API), while consistency between policies and anything about runtime data stay runtime checks. A position the type leaves open accepts any continuation and identity: an `unknown` field, the items of an `unknown[]` list, a type already entered on the current path, and anything below depth 10. With `interface Tree { id: string; children: Tree[] }`, a misspelled `chlidren` is rejected but `children[].chlidren` passes. A dictionary entry is not addressable in a checked declaration: for `byId: Record<string, …>`, `byId` is checked and `byId.k1.rows` is rejected; use plain `MergeOptions` for it.
 
 ## Semantics
 
