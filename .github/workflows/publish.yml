@@ -83,7 +83,7 @@ jobs:
         run: vp run build
 
       - name: Dry-run npm package contents
-        run: npm pack --dry-run
+        run: npm pack --dry-run --ignore-scripts
 
       - name: Stage package on npm
         run: npm stage publish --ignore-scripts
