@@ -99,8 +99,9 @@ or RFC 7396 implementation.
   new primitive.
 - Keep runtime behavior and `Delta<T>` honest about their different limits.
   Paths written in a `CheckedMergeOptions<State>` literal are checked for
-  existence and shape where the state names its fields; paths into dictionary
-  entries are rejected, and open positions only ever open their own subtree.
+  existence and shape where the state names its fields; outside open
+  positions, paths into dictionary entries are rejected, and open positions
+  only ever open their own subtree.
   Do not claim static guarantees for other path strings, consistency between
   policies, keyed-array policy in `Delta`, parsed wire data, or complete
   inserted items.

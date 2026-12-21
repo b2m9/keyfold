@@ -38,6 +38,8 @@ export interface MergeOptions {
  *   is rejected; the dictionary field itself is checked like any other. Use
  *   plain `MergeOptions` for such paths;
  * - an identity field typed `any`, which counts as `string | number`;
+ * - an `undefined` identity written at a named list, which only
+ *   `exactOptionalPropertyTypes` rejects;
  * - runtime compatibility of every variant: a list that may hold `null`
  *   items, or a field that is a list in one variant and an object in another,
  *   is accepted and can still throw at merge;
