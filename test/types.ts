@@ -148,11 +148,11 @@ createMerger<Shape>({ wireDeletes: true })(shape, unkeyedDiff(shape, shape));
 const keyedDiff = createDiffer<Shape>({ keyBy: { items: "id" } });
 keyedMerge(shape, keyedDiff(shape, shape));
 // @ts-expect-error a keyed differ may emit complete lists
-export const keyedDelta: Delta<Shape> = keyedDiff(shape, shape);
+export const keyedItems: Delta<Shape>["items"] = keyedDiff(shape, shape).items;
 
 export const widenedDelta: Delta<Shape, never, true> = createDiffer<Shape>(widened)(shape, shape);
 // @ts-expect-error a widened differ may still carry keyBy, so it may emit complete lists
-export const widenedPlain: Delta<Shape> = createDiffer<Shape>(widened)(shape, shape);
+export const widenedItems: Delta<Shape>["items"] = createDiffer<Shape>(widened)(shape, shape).items;
 
 createMerger<Shape>(declared)(shape, createDiffer<Shape>(declared)(shape, shape));
 const declaredUnkeyed = { replace: ["nested"] } satisfies MergeOptions;
