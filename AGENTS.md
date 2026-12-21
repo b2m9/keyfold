@@ -97,9 +97,14 @@ or RFC 7396 implementation.
   public export must earn its maintenance cost.
 - Compose behavior from `keyBy`, `replace`, and `wireDeletes` before adding a
   new primitive.
-- Keep runtime behavior and `Delta<T>` honest about their different limits;
-  do not claim static guarantees for path strings, keyed-array policy, parsed
-  wire data, or complete inserted items.
+- Keep runtime behavior and `Delta<T>` honest about their different limits.
+  Paths written in a `CheckedMergeOptions<State>` literal are checked for
+  existence and shape where the state names its fields; outside open
+  positions, paths into dictionary entries are rejected, and open positions
+  only ever open their own subtree.
+  Do not claim static guarantees for other path strings, consistency between
+  policies, keyed-array policy in `Delta`, parsed wire data, or complete
+  inserted items.
 - Preserve focused regression tests at semantic boundaries, and extend the
   invariant tests when a change affects a guarantee that holds across the
   library.
