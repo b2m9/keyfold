@@ -658,7 +658,7 @@ export function evolve(
 }
 
 /** The structural change a transition forces on its item list. */
-export type Change = "edit" | "drop" | "move" | "prepend" | "append" | "parts";
+export type Change = "edit" | "drop" | "move" | "prepend" | "append" | "parts" | "trim";
 
 export interface Transition {
   readonly base: Fields;
@@ -699,7 +699,9 @@ export function transition(policy: Policy): fc.Arbitrary<Transition> {
       (tree) => Array.isArray(tree.items) && tree.items.length > 0 && representable(options, tree),
     );
   const draw = fc.record({
-    change: fc.constantFrom<Change>("edit", "drop", "move", "prepend", "append", "parts"),
+    change: fc.constantFrom<Change>("edit", "drop", "move", "prepend", "append", "parts", "trim"),
+    kept: fc.nat(),
+    padding: fc.integer({ min: 0, max: 40 }),
     edits: fc.array(edit, { minLength: 4, maxLength: 4 }),
     root: fc.option(fc.record({ field: fc.constantFrom("a", "b", "blob"), value: fieldValue }), {
       nil: undefined,
@@ -726,12 +728,30 @@ export function transition(policy: Policy): fc.Arbitrary<Transition> {
       from = setField(state, "items", items);
     }
 
-    const next = items.map((item, index) => {
+    if (change === "trim") {
+      const ids = new Set(items.map((item) => item.id));
+      const extra = Array.from({ length: d.padding }, (_, k) => ({ id: `t${k}`, a: k })).filter(
+        (item) => !ids.has(item.id),
+      );
+      items = [...items, ...extra];
+      from = setField(state, "items", items);
+    }
+
+    let next = items.map((item, index) => {
       const e = d.edits[index];
       return e === undefined ? item : setField(item, e.field, e.value);
     });
     if (change === "edit") next[at] = setField(next[at]!, "label", `edited ${d.at}`);
     if (change === "drop") next.splice(at, 1);
+    if (change === "trim") {
+      next = next.filter((_, index) => (index * 7 + d.kept) % (3 + (d.kept % 12)) !== 0);
+      const fresh = { id: "inserted", a: d.inserted };
+      // A sparse loss usually prices a patch below `$all`, so a rotation or an
+      // insert before a survivor beside it pins the order check.
+      if (d.to % 4 === 0) next.push(fresh);
+      if (d.to % 4 === 1 && next.length >= 2) next.push(next.shift()!);
+      if (d.to % 4 === 2) next.splice(Math.min(1, next.length), 0, fresh);
+    }
     if (change === "move") {
       const [moved] = next.splice(at, 1);
       const to = d.to % (items.length - 1);

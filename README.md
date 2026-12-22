@@ -137,7 +137,7 @@ The delta mentions only what changed:
 - Positions whose data did not change are unmentioned, so diffing a state against a deep copy of its plain data yields `{}`. A cloned `Date` or other opaque leaf is a new value and is sent.
 - Objects are diffed field by field, and a removed field becomes `DELETE`. An empty object or list that must appear is sent as `{}` or `[]`.
 - A changed scalar is sent as is. Non-plain values, unkeyed arrays and `replace` values are sent whole, by reference, when their data changed.
-- A keyed list that only updates items and appends new ones becomes a patch list of just those entries. Any other change, such as a removed item, a move, or an insert before an existing item, becomes `{ $all: [...] }`, with a bare identity for every unchanged item, and a clear is `{ $all: [] }`. The differ never emits a tombstone. Under item swap (`replace: ["list[]"]`), a changed item is sent whole, by reference.
+- A keyed list that only updates items and appends new ones becomes a patch list of just those entries. When items are removed, the differ may add a tombstone per removed item to the patch list, or send `{ $all: [...] }` with a bare identity for every unchanged item; it prefers the smaller JSON when both work. A move, or an insert before an existing item, always needs `{ $all }`, and a clear is `{ $all: [] }`. Which form a list takes is not part of the contract, only that the delta folds into `next`. Under item swap (`replace: ["list[]"]`), a changed item is sent whole, by reference.
 
 For JSON, enable `wireDeletes` on both ends and encode `DELETE` as the token:
 
@@ -151,7 +151,7 @@ const frame = JSON.stringify(diff(lastSent, current), (_key, value) =>
 
 The decoded delta keeps every guarantee when both states are representable (see Semantics) and JSON-safe: plain records, dense arrays, strings, booleans, `null`, and finite numbers other than `-0`. JSON writes `-0` as `0` and non-finite numbers as `null`, so a delta that carries them changes in transit.
 
-The differ reads only where `base` and `next` differ by reference. Diffing a reducer's output, which shares its untouched subtrees, costs only the changed region; diffing against a separately decoded snapshot shares nothing, so in the worst case it reads the whole state, as `replaceEqualDeep` does. A keyed list that lost or moved an item costs one `$all` entry per item it keeps: removing one row from 10,000 sends 9,999 bare identities.
+The differ reads only where `base` and `next` differ by reference. Diffing a reducer's output, which shares its untouched subtrees, costs only the changed region; diffing against a separately decoded snapshot shares nothing, so in the worst case it reads the whole state, as `replaceEqualDeep` does. A keyed list whose items moved, or that gained one before an existing item, costs one `$all` entry per item it keeps: moving one row of 10,000 sends 10,000 entries.
 
 A change that no delta can carry throws `KeyfoldDiffError` (see Errors); send a snapshot instead.
 

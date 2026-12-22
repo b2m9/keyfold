@@ -58,6 +58,12 @@ function board(): Board {
   };
 }
 
+/** A board of 40 rows, where a sparse removal costs less as tombstones. */
+function longBoard(): Board {
+  const rows = Array.from({ length: 40 }, (_, i) => ({ id: i + 1, title: `R${i + 1}` }));
+  return { ...board(), rows };
+}
+
 /** A copy of the board's rows by identity, so unchanged rows match by data alone. */
 function withRows(base: Board, ...rows: (number | Row)[]): Board {
   const copy = structuredClone(base);
@@ -65,6 +71,18 @@ function withRows(base: Board, ...rows: (number | Row)[]): Board {
     typeof row === "number" ? structuredClone(base.rows.find((r) => r.id === row)!) : row,
   );
   return copy;
+}
+
+/** Expects `{ $all: rows }` from `base`, folding back with every unchanged row shared. */
+function expectComplete(base: Board, rows: (number | Row)[]): void {
+  const next = withRows(base, ...rows);
+  const delta = diff(base, next);
+  expect(delta).toEqual({ rows: { $all: rows } });
+  const result = merge(base, delta);
+  expect(result).toEqual(next);
+  for (const row of result.rows) {
+    if (rows.includes(row.id)) expect(row).toBe(base.rows.find((r) => r.id === row.id));
+  }
 }
 
 describe("createDiffer", () => {
@@ -93,25 +111,70 @@ describe("createDiffer", () => {
     expect(result.rows[1]).toBe(base.rows[1]);
   });
 
-  test("a lost identity, a move or an insert before a survivor gives { $all }", () => {
-    const base = board();
-    const c: Row = { id: 3, title: "C" };
-    const cases: [Board, unknown][] = [
-      [withRows(base, 2), { $all: [2] }],
-      [withRows(base, 1, c), { $all: [1, c] }],
-      [withRows(base, 2, 1), { $all: [2, 1] }],
-      [withRows(base, c, 1, 2), { $all: [c, 1, 2] }],
-      [withRows(base), { $all: [] }],
-    ];
+  test("a removal that keeps survivor order sends tombstones", () => {
+    const base = longBoard();
+    const updated: Row = { id: 5, title: "E" };
+    const inserted: Row = { id: 41, title: "new" };
+    const kept = base.rows.flatMap(({ id }) => (id === 10 || id === 20 ? [] : [id]));
+    const next = withRows(base, ...kept.map((id) => (id === 5 ? updated : id)), inserted);
 
-    for (const [next, rows] of cases) {
-      const delta = diff(base, next);
-      expect(delta).toEqual({ rows });
-      const result = merge(base, delta);
+    for (const listOptions of [wire, swap]) {
+      const delta = createDiffer<Board>(listOptions)(base, next);
+      expect(delta).toEqual({
+        rows: [updated, inserted, { id: 10, $delete: true }, { id: 20, $delete: true }],
+      });
+      const result = createMerger<Board>(listOptions)(base, decode(delta));
       expect(result).toEqual(next);
       for (const row of result.rows) {
-        if (row.id !== 3) expect(row).toBe(base.rows.find((r) => r.id === row.id));
+        if (row.id !== 5 && row.id !== 41) expect(row).toBe(base.rows[row.id - 1]);
       }
+    }
+  });
+
+  test("a reorder or an insert before a survivor needs { $all }, even beside a loss", () => {
+    const small = board();
+    const long = longBoard();
+    const c: Row = { id: 3, title: "C" };
+    const inserted: Row = { id: 41, title: "new" };
+    // One tombstone would cost far less than 39 bare identities.
+    const kept = long.rows.flatMap(({ id }) => (id === 20 ? [] : [id]));
+    const swapped = kept.map((id) => (id === 19 ? 21 : id === 21 ? 19 : id));
+    const filled = kept.flatMap((id) => (id === 21 ? [inserted, id] : [id]));
+    const cases: [Board, (number | Row)[]][] = [
+      [small, [2, 1]],
+      [small, [c, 1, 2]],
+      [long, swapped],
+      [long, filled],
+    ];
+
+    for (const [base, rows] of cases) expectComplete(base, rows);
+  });
+
+  test("a removal is sent as { $all } when that is smaller", () => {
+    const small = board();
+    const long = longBoard();
+    const c: Row = { id: 3, title: "C" };
+    const cases: [Board, (number | Row)[]][] = [
+      [small, [2]],
+      [small, [1, c]],
+      [small, []],
+      [long, [1, 2, 3, 4, 5]],
+    ];
+
+    for (const [base, rows] of cases) expectComplete(base, rows);
+  });
+
+  test("a removal is priced at the UTF-8 size of its identities in JSON", () => {
+    const differ = createDiffer<{ rows: { id: string }[] }>({ keyBy: { rows: "id" } });
+    const survivors = Array.from({ length: 24 }, (_, i) => ({
+      id: `s${String(i).padStart(2, "0")}`,
+    }));
+    // Four tombstones of eight 3-byte or escaped characters cost 200 or 168 B
+    // against 153 B for `$all`; counted in UTF-16 units they would cost 136 B.
+    for (const char of ["行", "\t"]) {
+      const lost = Array.from({ length: 4 }, (_, i) => ({ id: char.repeat(8) + i }));
+      const delta = differ({ rows: [...survivors, ...lost] }, { rows: structuredClone(survivors) });
+      expect(delta).toEqual({ rows: { $all: survivors.map(({ id }) => id) } });
     }
   });
 
