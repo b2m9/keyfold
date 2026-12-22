@@ -201,27 +201,15 @@ function diffList(
   return patch.length > 0 || !Array.isArray(base) ? patch : undefined;
 }
 
-/** The UTF-8 size of a scalar's compact JSON, as `JSON.stringify` writes it. */
+/** The UTF-8 size of a scalar's compact JSON. */
 function jsonSize(value: string | number): number {
-  if (typeof value === "number") return String(value).length;
-  let size = 2;
-  for (let i = 0; i < value.length; i++) {
-    const unit = value.charCodeAt(i);
-    if (unit < 0x20) {
-      // \b \t \n \f \r have short escapes; other controls are written \uXXXX.
-      size += unit >= 0x08 && unit <= 0x0d && unit !== 0x0b ? 2 : 6;
-    } else if (unit === 0x22 || unit === 0x5c) size += 2;
-    else if (unit < 0x80) size += 1;
-    else if (unit < 0x800) size += 2;
-    else if (unit < 0xd800 || unit >= 0xe000) size += 3;
-    else {
-      const low = value.charCodeAt(i + 1);
-      // A valid pair is one four-byte character; a lone surrogate is escaped.
-      if (unit < 0xdc00 && low >= 0xdc00 && low < 0xe000) {
-        size += 4;
-        i++;
-      } else size += 6;
-    }
+  const json = JSON.stringify(value);
+  let size = json.length;
+  for (let i = 0; i < json.length; i++) {
+    const unit = json.charCodeAt(i);
+    // JSON escapes every lone surrogate, so each surrogate unit is half of a
+    // four-byte character.
+    if (unit >= 0x80) size += unit < 0x800 || (unit >= 0xd800 && unit < 0xe000) ? 1 : 2;
   }
   return size;
 }
