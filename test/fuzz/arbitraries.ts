@@ -744,7 +744,10 @@ export function transition(policy: Policy): fc.Arbitrary<Transition> {
     if (change === "edit") next[at] = setField(next[at]!, "label", `edited ${d.at}`);
     if (change === "drop") next.splice(at, 1);
     if (change === "trim") {
-      next = next.filter((_, index) => (index * 7 + d.kept) % (3 + (d.kept % 12)) !== 0);
+      // Dropping `at` keeps a loss in every draw, however short the list.
+      next = next.filter(
+        (_, index) => index !== at && (index * 7 + d.kept) % (3 + (d.kept % 12)) !== 0,
+      );
       const fresh = { id: "inserted", a: d.inserted };
       // A sparse loss usually prices a patch below `$all`, so a rotation or an
       // insert before a survivor beside it pins the order check.

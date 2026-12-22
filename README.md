@@ -151,7 +151,7 @@ const frame = JSON.stringify(diff(lastSent, current), (_key, value) =>
 
 The decoded delta keeps every guarantee when both states are representable (see Semantics) and JSON-safe: plain records, dense arrays, strings, booleans, `null`, and finite numbers other than `-0`. JSON writes `-0` as `0` and non-finite numbers as `null`, so a delta that carries them changes in transit.
 
-The differ reads only where `base` and `next` differ by reference. Diffing a reducer's output, which shares its untouched subtrees, costs only the changed region; diffing against a separately decoded snapshot shares nothing, so in the worst case it reads the whole state, as `replaceEqualDeep` does. A keyed list whose items moved, or that gained one before an existing item, costs one `$all` entry per item it keeps: moving one row of 10,000 sends 10,000 entries.
+The differ reads only where `base` and `next` differ by reference. Diffing a reducer's output, which shares its untouched subtrees, costs only the changed region; diffing against a separately decoded snapshot shares nothing, so in the worst case it reads the whole state, as `replaceEqualDeep` does. A keyed list whose items moved, or that gained one before an existing item, costs one `$all` entry per item in the resulting list: moving one row of 10,000 sends 10,000 entries.
 
 A change that no delta can carry throws `KeyfoldDiffError` (see Errors); send a snapshot instead.
 
