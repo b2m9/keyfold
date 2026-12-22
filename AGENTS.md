@@ -82,10 +82,12 @@ may affect performance; the method is in `docs/benchmarks.md`.
   reference wherever the data did not change. The differ reads only where
   references differ. It compares replacements by data, its one deliberate
   opening of a boundary, and still never interprets operators inside one. A
-  patch list only updates and appends; any lost identity or move uses
-  `{ $all }`. It emits only `DELETE`, and throws `KeyfoldDiffError` only for a
-  changed value it cannot encode. A semantic change to the fold updates the
-  differ and the round-trip guarantee with it.
+  patch list updates, appends, and tombstones removals while the survivors
+  keep base order; a move or an insert before a survivor uses `{ $all }`, and
+  so does a removal that `{ $all }` spells smaller in JSON. Which form it picks
+  is not a guarantee. Its field deletes are always `DELETE`, and it throws
+  `KeyfoldDiffError` only for a changed value it cannot encode. A semantic
+  change to the fold updates the differ and the round-trip guarantee with it.
 
 ## Design principles
 

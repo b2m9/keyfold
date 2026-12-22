@@ -14,9 +14,11 @@ type Fields = Record<PropertyKey, unknown>;
  * For a merger with the same options, `merge(base, diff(base, next))` holds
  * the same data as `next` and keeps `base`'s reference wherever the data did
  * not change. Positions both states share by reference are never read. A
- * keyed list that only updates and appends becomes a patch list; any other
- * change becomes `{ $all: [...] }`, with bare identities for unchanged items.
- * Removed fields become `DELETE`.
+ * keyed list that only updates and appends becomes a patch list. Removed items
+ * become tombstones in that patch list or a `{ $all: [...] }` with bare
+ * identities for unchanged items, preferring the smaller JSON when both work;
+ * a move or an insert before an existing item always needs `{ $all }`. Which
+ * form a list takes is not promised. Removed fields become `DELETE`.
  *
  * Throws `KeyfoldDiffError` when no delta can express `next`, and
  * `KeyfoldMergeError` for a keyed list a merge would reject as a base.
@@ -151,18 +153,9 @@ function diffList(
     "base",
   );
 
-  // A patch list replays the base's survivors in their own order and then
-  // appends, so it can reach `next` only when the base's identity sequence
-  // opens next's.
-  const baseIds = baseById.keys();
-  let prefix = nextById.size >= baseById.size;
   const entries: unknown[] = [];
   for (const [id, item] of nextById) {
-    const kept = baseIds.next();
-    if (!kept.done && kept.value !== id) prefix = false;
-
     const baseItem = baseById.get(id);
-
     const change = diff(baseItem, item, itemPolicy, wireDeletes, `${path}[]`);
     if (change === undefined) {
       entries.push(id);
@@ -175,10 +168,50 @@ function diffList(
     }
   }
 
-  if (!prefix) return { $all: entries };
+  // A patch list replays the base's survivors in their own order and then
+  // appends, so it reaches `next` only when the survivors open next in base
+  // order. Identities are unique, so whatever follows them is an insert.
+  const nextIds = nextById.keys();
+  let expected = nextIds.next();
+  const lost: (string | number)[] = [];
+  for (const id of baseById.keys()) {
+    if (!expected.done && expected.value === id) expected = nextIds.next();
+    else if (nextById.has(id)) return { $all: entries };
+    else lost.push(id);
+  }
+
+  // Both forms carry the same changed and inserted entries, so they differ
+  // only in the identities each spells out: a tombstone per lost item, or a
+  // bare identity per unchanged survivor. Each is priced at its compact JSON
+  // size, `{"<field>":<id>,"$delete":true},` against `<id>,` plus the
+  // `{"$all":}` wrapper, and the count stops once `$all` is no shorter.
+  const tombstone = jsonSize(identityField) + 19;
+  let patchSize = 0;
+  for (const id of lost) patchSize += jsonSize(id) + tombstone;
+  let completeSize = 9;
+  for (let i = 0; i < entries.length && completeSize < patchSize; i++) {
+    const entry = entries[i];
+    if (typeof entry !== "object") completeSize += jsonSize(entry as string | number) + 1;
+  }
+  if (completeSize < patchSize) return { $all: entries };
+
   const patch = entries.filter((entry) => typeof entry === "object");
+  for (const id of lost) patch.push({ [identityField]: id, $delete: true });
   // An empty list is data, so it materializes where the base holds none.
   return patch.length > 0 || !Array.isArray(base) ? patch : undefined;
+}
+
+/** The UTF-8 size of a scalar's compact JSON. */
+function jsonSize(value: string | number): number {
+  const json = JSON.stringify(value);
+  let size = json.length;
+  for (let i = 0; i < json.length; i++) {
+    const unit = json.charCodeAt(i);
+    // JSON escapes every lone surrogate, so each surrogate unit is half of a
+    // four-byte character.
+    if (unit >= 0x80) size += unit < 0x800 || (unit >= 0xd800 && unit < 0xe000) ? 1 : 2;
+  }
+  return size;
 }
 
 /**
