@@ -1,6 +1,6 @@
 import { KeyfoldMergeError } from "./errors.js";
 import { enumerableOwnKeys, isPlainObject, mentionedValue } from "./objects.js";
-import { isTombstone } from "./operators.js";
+import { deleteMarker, isTombstone } from "./operators.js";
 import type { PolicyNode } from "./paths.js";
 
 /** The merger's fold, passed in because it and the reconcilers recurse into each other. */
@@ -119,7 +119,7 @@ export function reconcileAll(
       id = read.id;
       // Omission is the delete here; a tombstone would be a second spelling
       // that could contradict it.
-      if (mentionedValue(read.item, "$delete") !== undefined) {
+      if (deleteMarker(read.item) !== undefined) {
         throw new KeyfoldMergeError(
           `'$all' at '${path}' removes by omission, so item ${show(id)} cannot carry '$delete'`,
         );
@@ -166,7 +166,7 @@ function readStateItem(
   const read = readKeyedItem(value, identityField, path, source);
   // A verbatim item swap may store an undefined marker; only a mentioned
   // one is a tombstone that leaked into state.
-  if (mentionedValue(read.item, "$delete") !== undefined) {
+  if (deleteMarker(read.item) !== undefined) {
     throw new KeyfoldMergeError(
       `${source} item ${show(read.id)} at '${path}' contains the reserved '$delete' field`,
     );
@@ -190,7 +190,7 @@ function indexDelta(
       throw new KeyfoldMergeError(`duplicate identity ${show(id)} in delta list at '${path}'`);
     }
     const tombstone = isTombstone(item, identityField);
-    if (!tombstone && mentionedValue(item, "$delete") !== undefined) {
+    if (!tombstone && deleteMarker(item) !== undefined) {
       throw new KeyfoldMergeError(
         `tombstone ${show(id)} at '${path}' must be exactly { ${identityField}, $delete: true }`,
       );

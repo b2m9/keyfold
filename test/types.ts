@@ -77,10 +77,32 @@ export const flaggedDelete: Delta<Flagged> = {
   // @ts-expect-error the required record cannot be deleted
   blob: DELETE,
 };
+type Listed = { blob: { $all: boolean; value: string } };
+export const listedWhole: Delta<Listed> = { blob: { $all: true, value: "x" } };
+export const listedUnmarked: Delta<Listed> = { blob: { value: "x" } };
+export const listedPartial: Delta<Listed> = {
+  // @ts-expect-error under `replace` a partial record would drop its siblings
+  blob: { $all: true },
+};
 type MarkedRow = { id: string; $delete?: boolean };
 export const markedEntry: Delta<{ rows: MarkedRow[] }, never, true> = {
   // @ts-expect-error a complete list entry carries no marker, declared or not
   rows: { $all: [{ id: "a", $delete: true }] },
+};
+
+// A misplaced `$all` is no field, while one at a possible list stays open.
+export const dictionaryAll: Delta<{ byId: Record<string, unknown> }> = {
+  // @ts-expect-error a dictionary holds no operator name
+  byId: { $all: [] },
+};
+const strayAll = { required: 1, $all: [] };
+export const recordAll: Delta<Shape> = {
+  // @ts-expect-error nor does a record, in a value that is not a fresh literal
+  nested: strayAll,
+};
+type Rows = { rows: { id: string }[] | Record<string, { id: string }> };
+export const listOrDictionaryAll: Delta<Rows, never, true> = {
+  rows: { $all: ["a", { id: "b" }] },
 };
 export const openObject: Delta<{ meta: object }> = { meta: { x: 1 } };
 

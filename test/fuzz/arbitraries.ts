@@ -95,7 +95,7 @@ function trap(record: Fields, key: string): void {
     enumerable: true,
     configurable: true,
     get() {
-      if (armed) throw new Error(`the fold read the unsafe key ${key}`);
+      if (armed) throw new Error(`the fold read ${key}`);
       return "trap";
     },
   });
@@ -177,6 +177,17 @@ function extend(
     if (symbolField.length > 0) copy[SYMBOL_KEY] = symbolField[0];
     for (const key of unsafeKeys) addUnsafe(copy, key);
     return copy;
+  });
+}
+
+/** Sometimes hides a trapped `$delete`: a non-enumerable property is no field, so no fold reads it. */
+function withHiddenMarker(records: fc.Arbitrary<Fields>): fc.Arbitrary<Fields> {
+  return fc.tuple(records, fc.nat({ max: 7 })).map(([record, draw]) => {
+    if (draw === 0 && !Object.hasOwn(record, "$delete")) {
+      trap(record, "$delete");
+      Object.defineProperty(record, "$delete", { enumerable: false });
+    }
+    return record;
   });
 }
 
@@ -335,7 +346,7 @@ function deltaFor(memory: boolean, policy?: Policy): fc.Arbitrary<unknown> {
     ? fc.constantFrom<unknown>(DELETE, { $delete: true, a: undefined }, undefined)
     : fc.constantFrom<unknown>(DELETE, undefined);
   const decorate = (records: fc.Arbitrary<Fields>, symbolValue?: fc.Arbitrary<unknown>) =>
-    memory ? extend(records, symbolValue, trap) : records;
+    memory ? withHiddenMarker(extend(records, symbolValue, trap)) : records;
   const record = (
     fields: Record<string, fc.Arbitrary<unknown>>,
     requiredKeys: string[],

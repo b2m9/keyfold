@@ -62,6 +62,26 @@ describe("deltas over JSON", () => {
     expect(next.blob).toBe(hidden);
   });
 
+  test("a hidden marker on a keyed item is never read, in a delta or in the state", () => {
+    const hide = (item: object) =>
+      Object.defineProperty(item, "$delete", {
+        get() {
+          throw new Error("a hidden marker was read");
+        },
+      }) as State["items"][number];
+    const relabeled = [{ id: "a", label: "new" }];
+
+    const patch = hide({ id: "a", label: "new" });
+    expect(merge(base, { items: [patch] }).items).toEqual(relabeled);
+    expect(merge(base, { items: { $all: [patch] } }).items).toEqual(relabeled);
+
+    const marked: State = { ...base, items: [hide({ id: "a", label: "old" })] };
+    expect(merge(marked, { items: [{ id: "a", label: "new" }] }).items).toEqual(relabeled);
+    expect(createDiffer<State>(options)(marked, { ...base, items: relabeled })).toEqual({
+      items: relabeled,
+    });
+  });
+
   test("a replacement or an unkeyed array holds operators as data", () => {
     const literal = { $delete: true, value: { $delete: true } };
     const tags = [{ $delete: true }];

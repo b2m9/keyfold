@@ -23,13 +23,17 @@ export function isReservedKey(key: PropertyKey): boolean {
   return isUnsafeKey(key) || isOperatorKey(key);
 }
 
+/** The `$delete` marker a record mentions; a hidden one is no field, as in JSON, and is never read. */
+export function deleteMarker(record: Record<string, unknown>): unknown {
+  // Nearly every record holds no marker, and ownership is the cheaper test.
+  return Object.hasOwn(record, "$delete") && isEnumerable(record, "$delete")
+    ? record.$delete
+    : undefined;
+}
+
 /** True for `{ $delete: true }`, which mentions nothing else but a keyed item's identity. */
 export function isTombstone(value: unknown, identityField?: string): boolean {
-  // Nearly every value holds no marker, and ownership is the cheaper test.
-  if (!isPlainObject(value) || !Object.hasOwn(value, "$delete")) return false;
-  // A hidden marker is no field, as in JSON, so it is never read: a replacement
-  // may define one as a getter.
-  if (!isEnumerable(value, "$delete") || value.$delete !== true) return false;
+  if (!isPlainObject(value) || deleteMarker(value) !== true) return false;
   // Judged by the fields the fold interprets: symbol keys count, while unsafe
   // keys and undefined values are unmentioned everywhere.
   return enumerableOwnKeys(value).every(
