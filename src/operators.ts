@@ -2,7 +2,8 @@ import { enumerableOwnKeys, isEnumerable, isPlainObject, mentionedValue } from "
 
 /**
  * Removes an object field when used as its delta value. The operator is the
- * shape, not this object, so a delta means the same after a JSON round trip.
+ * shape, not this object, so a JSON-safe delta means the same after a JSON
+ * round trip.
  */
 export const DELETE = Object.freeze({ $delete: true } as const);
 

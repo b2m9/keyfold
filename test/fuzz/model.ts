@@ -50,7 +50,7 @@ export function mentioned(record: object): Map<Key, unknown> {
 }
 
 /** A field delete: a record that mentions `$delete: true` and nothing else. */
-function isDelete(value: unknown): boolean {
+export function isDelete(value: unknown): boolean {
   if (!isPlain(value)) return false;
   const fields = mentioned(value);
   return fields.size === 1 && fields.get("$delete") === true;

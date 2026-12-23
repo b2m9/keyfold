@@ -25,6 +25,7 @@ import {
   childPath,
   createModel,
   difference,
+  isDelete,
   isPlain,
   mentioned,
   representable,
@@ -282,7 +283,7 @@ function foldsBack(options: MergeOptions, base: Tree, next: Tree, delta: Delta<T
 }
 
 const isOperator = (key: PropertyKey, value: unknown) =>
-  key === "$delete" || key === "$all" || sameData(value, { $delete: true });
+  key === "$delete" || key === "$all" || isDelete(value);
 
 /**
  * A delta that restates a random subset of the fields and keyed items of a

@@ -139,7 +139,7 @@ The delta mentions only what changed:
 - A changed scalar is sent as is. Non-plain values, unkeyed arrays and `replace` values are sent whole, by reference, when their data changed.
 - A keyed list that only updates items and appends new ones becomes a patch list of just those entries. When items are removed, the differ may add a tombstone per removed item to the patch list, or send `{ $all: [...] }` with a bare identity for every unchanged item; it prefers the smaller JSON when both work. A move, or an insert before an existing item, always needs `{ $all }`, and a clear is `{ $all: [] }`. Which form a list takes is not part of the contract, only that the delta folds into `next`. Under item swap (`replace: ["list[]"]`), a changed item is sent whole, by reference.
 
-A delta is plain JSON, deletes included, so it needs no option and no encoder:
+Every operator is plain JSON, deletes included, so the delta of JSON-safe states needs no option and no encoder:
 
 ```ts
 const frame = JSON.stringify(diff(lastSent, current));
