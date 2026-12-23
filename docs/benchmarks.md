@@ -165,7 +165,7 @@ step and left its input values unchanged.
 
 ### Bundle size
 
-_f83b883, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, 2026-12-23_
+_e3b2bd6, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, 2026-12-23_
 
 Minified, and minified plus gzip level 9, of each contender's tree-shaken
 entry point, bundled for the browser by Rolldown (`size.ts`). keyfold is
@@ -176,7 +176,7 @@ bundled from its shipped `dist`. On v0.6.0 (`db20d40`), measured the same way,
 | entry point                             |       min |   min+gz |
 | --------------------------------------- | --------: | -------: |
 | keyfold createMerger                    |  7.18 KiB | 2.69 KiB |
-| keyfold createDiffer                    |  6.75 KiB | 2.62 KiB |
+| keyfold createDiffer                    |  6.74 KiB | 2.60 KiB |
 | spread reducer (hand-written)           |  0.45 KiB | 0.29 KiB |
 | immer produce                           | 10.50 KiB | 4.12 KiB |
 | immer applyPatches + enablePatches      | 13.83 KiB | 5.23 KiB |
