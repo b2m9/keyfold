@@ -280,15 +280,19 @@ type DeltaObject<T extends object, Atomic, Keyed extends boolean> =
         | ({} extends Pick<T, Key> ? Delete : never);
     } & OperatorFree<T>)
   // A record that declares an operator name lives in a replacement, so it is
-  // sent whole.
-  | (Extract<"$delete" | "$all", DeclaredKey<T>> extends never ? never : T);
+  // sent whole, still without a name it does not declare.
+  | (Extract<OperatorName, DeclaredKey<T>> extends never
+      ? never
+      : T & { readonly [Name in Exclude<OperatorName, DeclaredKey<T>>]?: undefined });
+
+type OperatorName = "$delete" | "$all";
 
 // Operator names are never fields of a delta: without this, a required
 // dictionary would accept DELETE, and any dictionary a misplaced `$all`. A type
 // with no known fields takes any object and stays open.
 type OperatorFree<T> = [keyof T] extends [never]
   ? unknown
-  : { readonly $delete?: undefined; readonly $all?: undefined };
+  : { readonly [Name in OperatorName]?: undefined };
 
 // The type cannot know which field is the identity, so it admits them all;
 // the runtime requires exactly the identity.

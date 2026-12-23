@@ -86,6 +86,24 @@ test("folds like the model over a sequence of deltas", () => {
   );
 });
 
+// The model may read no more of a delta than the library, or the two disagree
+// on data the fold leaves alone.
+test.each([
+  ["library", createMerger<Tree>],
+  ["model", createModel],
+])("the %s reads a replacement only until it is no delete", (_name, create) => {
+  const unread = () => {
+    throw new Error("the fold read a replacement");
+  };
+  const replacements = [
+    Object.defineProperty({}, "a", { enumerable: true, get: unread }),
+    Object.defineProperty({ $delete: true, a: 1 }, "b", { enumerable: true, get: unread }),
+  ];
+  for (const blob of replacements) {
+    expect((create({ replace: ["blob"] })({}, { blob }) as Tree).blob).toBe(blob);
+  }
+});
+
 /** A complete list over the current items, or undefined unless they are all plain objects with an own `id`. */
 function derive(state: Tree, { ranks, value }: Derivation): unknown {
   const items = state.items;

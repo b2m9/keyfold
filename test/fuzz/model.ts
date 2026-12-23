@@ -54,11 +54,23 @@ export function mentioned(record: object): Map<Key, unknown> {
 export function isDelete(value: unknown): boolean {
   // The marker is read alone first: without it the value may be a replacement,
   // whose other fields the fold never reads.
-  return isPlain(value) && mentionedField(value, "$delete") === true && mentioned(value).size === 1;
+  return (
+    isPlain(value) && mentionedField(value, "$delete") === true && mentionsOnly(value, "$delete")
+  );
+}
+
+/**
+ * The rule that gives every operator its shape. Reading stops at the first
+ * other field, since the record may then be data the fold reads no further.
+ */
+function mentionsOnly(record: object, ...names: Key[]): boolean {
+  return ownKeys(record).every(
+    (key) => names.includes(key) || mentionedField(record, key) === undefined,
+  );
 }
 
 /** One field's interpreted value, read without touching any other field. */
-function mentionedField(record: object, key: string): unknown {
+function mentionedField(record: object, key: Key): unknown {
   return Object.prototype.propertyIsEnumerable.call(record, key) && !UNSAFE.has(key)
     ? (record as Fields)[key]
     : undefined;
@@ -150,9 +162,7 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
     const marker = mentionedField(item, "$delete");
     if (marker === undefined) return false;
     if (marker !== true) throw new ModelError("$delete must be true");
-    for (const key of mentioned(item).keys()) {
-      if (key !== idField && key !== "$delete") throw new ModelError("tombstone carries a field");
-    }
+    if (!mentionsOnly(item, idField, "$delete")) throw new ModelError("tombstone carries a field");
     return true;
   }
 
@@ -196,9 +206,8 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
   // The declared list is always built; `difference` demands the base
   // reference when it restates every position.
   function complete(slot: unknown, delta: object, idField: string, itemPath: string) {
-    const fields = mentioned(delta);
-    const entries = fields.get("$all");
-    if (fields.size !== 1 || !Array.isArray(entries)) throw new ModelError("not { $all: [...] }");
+    const entries = mentionsOnly(delta, "$all") ? mentionedField(delta, "$all") : undefined;
+    if (!Array.isArray(entries)) throw new ModelError("not { $all: [...] }");
     const { items, ids } = baseList(slot, idField);
     const seen = new Set<Identity>();
     const result = Array.from(entries, (entry: unknown) => {

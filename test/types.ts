@@ -84,6 +84,12 @@ export const listedPartial: Delta<Listed> = {
   // @ts-expect-error under `replace` a partial record would drop its siblings
   blob: { $all: true },
 };
+type OpenListed = { blob: Record<string, unknown> & { $all?: boolean } };
+export const openListedWhole: Delta<OpenListed> = { blob: { $all: true, value: "x" } };
+export const openListedDelete: Delta<OpenListed> = {
+  // @ts-expect-error declaring `$all` does not open a required dictionary to DELETE
+  blob: DELETE,
+};
 type MarkedRow = { id: string; $delete?: boolean };
 export const markedEntry: Delta<{ rows: MarkedRow[] }, never, true> = {
   // @ts-expect-error a complete list entry carries no marker, declared or not
