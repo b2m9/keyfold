@@ -65,8 +65,8 @@ may affect performance; the method is in `docs/benchmarks.md`.
   so a state that really holds such a field keeps the record under `replace`.
   The differ throws `KeyfoldDiffError` for a change that would spell one.
 - **Policies compile once.** Reject malformed, contradictory, or unreachable
-  path policy, and unknown options, when the merger is created. A keyed-list item edge is entered
-  only through reconciliation.
+  path policy, and unknown options, when the merger is created. A keyed-list
+  item edge is entered only through reconciliation.
 - **An empty container is data; a missed operator is not.** An empty object or
   keyed list ensures its field exists, at every position; at a keyed path the
   only plain objects are operators, so `{}` throws there. An operator that

@@ -16,7 +16,8 @@ type Identity = string | number;
 /** A slot with no own field, distinct from a field that holds `undefined`. */
 const ABSENT = Symbol("absent");
 const UNSAFE = new Set<Key>(["__proto__", "constructor", "prototype"]);
-const OPERATORS = new Set<Key>(["$delete", "$all"]);
+/** Names reserved for operators in every object the fold interprets. */
+export const OPERATORS = new Set<Key>(["$delete", "$all"]);
 
 /** Every container the model builds, mapped to the base slot it was folded onto. */
 const origins = new WeakMap<object, unknown>();

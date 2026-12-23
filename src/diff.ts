@@ -1,6 +1,6 @@
 import { KeyfoldDiffError } from "./errors.js";
-import { enumerableOwnKeys, isEnumerable, isPlainObject, isUnsafeKey } from "./objects.js";
-import { DELETE, isOperatorKey, isTombstone } from "./operators.js";
+import { enumerableOwnKeys, isEnumerable, isPlainObject } from "./objects.js";
+import { DELETE, isReservedKey, isTombstone } from "./operators.js";
 import { compileOptions, fieldPath, ITEM, type PolicyNode } from "./paths.js";
 import { indexList } from "./reconcile.js";
 import type { Delta, MergeOptions } from "./types.js";
@@ -98,9 +98,9 @@ function diffObject(
     if (Object.is(baseValue, value)) continue;
 
     const at = fieldPath(path, key);
-    // A merge never writes an unsafe or operator key; it only copies one along
-    // with the record that holds it.
-    if (isUnsafeKey(key) || isOperatorKey(key)) {
+    // A merge never writes a reserved key; it only copies one along with the
+    // record that holds it.
+    if (isReservedKey(key)) {
       if (sameData(baseValue, value)) continue;
       throw new KeyfoldDiffError(`'${at}' changed, and a merge never writes that key`);
     }
@@ -121,7 +121,7 @@ function diffObject(
 
   for (const key of enumerableOwnKeys(base)) {
     if (base[key] === undefined || isPresent(next, key)) continue;
-    if (isUnsafeKey(key) || isOperatorKey(key)) {
+    if (isReservedKey(key)) {
       throw new KeyfoldDiffError(
         `'${fieldPath(path, key)}' was removed, and a merge never deletes that key`,
       );

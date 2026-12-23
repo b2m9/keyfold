@@ -1,4 +1,10 @@
-import { enumerableOwnKeys, isEnumerable, isPlainObject, mentionedValue } from "./objects.js";
+import {
+  enumerableOwnKeys,
+  isEnumerable,
+  isPlainObject,
+  isUnsafeKey,
+  mentionedValue,
+} from "./objects.js";
 
 /**
  * Removes an object field when used as its delta value. The operator is the
@@ -10,6 +16,11 @@ export const DELETE = Object.freeze({ $delete: true } as const);
 /** Names reserved for operators wherever the fold interprets an object. */
 export function isOperatorKey(key: PropertyKey): boolean {
   return key === "$delete" || key === "$all";
+}
+
+/** Names a merge never writes or deletes as a field, whatever a delta says. */
+export function isReservedKey(key: PropertyKey): boolean {
+  return isUnsafeKey(key) || isOperatorKey(key);
 }
 
 /** True for `{ $delete: true }`, which mentions nothing else but a keyed item's identity. */

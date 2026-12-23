@@ -28,14 +28,15 @@ import {
   isDelete,
   isPlain,
   mentioned,
+  OPERATORS,
   representable,
   sameData,
   sharingFault,
 } from "./fuzz/model.js";
 
 // Every generated case draws its own policy, so these invariants hold across item
-// swaps and wrong-shaped bases, not one fixed configuration.
-// Exact results are checked against the reference model in test/fuzz.
+// swaps and wrong-shaped bases, not one fixed configuration. Exact results are
+// checked against the reference model in test/fuzz.
 type Tree = Record<PropertyKey, unknown>;
 
 describe("merger invariants", () => {
@@ -149,14 +150,13 @@ describe("merger invariants", () => {
 
 describe("differ invariants", () => {
   test("a diff between representable states folds back into the target", () => {
-    const cases = policy
-      .filter((drawn) => drawn.itemsKeyed)
-      .chain((drawn) =>
-        fc
-          .boolean()
-          .chain((json) =>
-            fc.tuple(fc.constant(drawn), fc.constant(json), transition(drawn, json)),
-          ),
+    const cases = fc
+      .tuple(
+        policy.filter((drawn) => drawn.itemsKeyed),
+        fc.boolean(),
+      )
+      .chain(([drawn, json]) =>
+        fc.tuple(fc.constant(drawn), fc.constant(json), transition(drawn, json)),
       );
     fc.assert(
       fc.property(cases, ([drawn, json, { base, next }]) => {
@@ -282,9 +282,6 @@ function foldsBack(options: MergeOptions, base: Tree, next: Tree, delta: Delta<T
   return result;
 }
 
-const isOperator = (key: PropertyKey, value: unknown) =>
-  key === "$delete" || key === "$all" || isDelete(value);
-
 /**
  * A delta that restates a random subset of the fields and keyed items of a
  * state that is valid for `options`. Keyed items keep their identity, values
@@ -310,7 +307,7 @@ function restate(state: Tree, options: MergeOptions, pick: () => boolean): unkno
   const fields = (record: object, at: string | null) => {
     const restated: Tree = {};
     for (const [key, value] of mentioned(record)) {
-      if (!pick() || isOperator(key, value)) continue;
+      if (!pick() || OPERATORS.has(key) || isDelete(value)) continue;
       const path = childPath(at, key);
       // No delta restates a plain object at a keyed path: it would be an operator.
       if (isPlain(value) && path !== null && options.keyBy?.[path] !== undefined) continue;

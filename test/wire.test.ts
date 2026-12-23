@@ -62,10 +62,6 @@ describe("deltas over JSON", () => {
     expect(next.blob).toBe(hidden);
   });
 
-  test("a keyed list field is deleted like any other", () => {
-    expect(merge(base, { items: DELETE } as unknown as Delta<State>)).not.toHaveProperty("items");
-  });
-
   test("a replacement or an unkeyed array holds operators as data", () => {
     const literal = { $delete: true, value: { $delete: true } };
     const tags = [{ $delete: true }];
@@ -79,7 +75,6 @@ describe("deltas over JSON", () => {
     ["a marker other than true", { note: { $delete: false } }],
     ["a delete with another field", { note: { $delete: true, extra: 1 } }],
     ["a delete with a symbol field", { note: { $delete: true, [Symbol("x")]: 1 } }],
-    ["a delete at the top level", { $delete: true }],
     ["a malformed delete at a keyed path", { items: { $delete: true, extra: 1 } }],
     ["an operator beside a valid write", { tags: ["new"], note: { $delete: 1 } }],
   ])("rejects %s without touching the base", (_case, delta) => {

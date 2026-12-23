@@ -24,7 +24,7 @@ const UNMENTIONED = Symbol("unmentioned");
  *
  * The delta must be a plain object; anything else throws `KeyfoldMergeError`,
  * and so does a malformed or misplaced `$delete` or `$all` in an object the
- * fold interprets. Every operator is plain JSON, so a decoded delta needs no option.
+ * fold interprets.
  *
  * Options whose static type carries `keyBy` admit `{ $all: [...] }` complete
  * lists in the delta type. Declare them with `satisfies MergeOptions` or

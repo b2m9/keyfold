@@ -1,6 +1,6 @@
 import { KeyfoldConfigError } from "./errors.js";
-import { enumerableOwnKeys, isPlainObject, isUnsafeKey } from "./objects.js";
-import { isOperatorKey } from "./operators.js";
+import { enumerableOwnKeys, isPlainObject } from "./objects.js";
+import { isReservedKey } from "./operators.js";
 import type { MergeOptions } from "./types.js";
 
 /** The policy-tree edge used when recursion enters a keyed-list item. */
@@ -140,7 +140,8 @@ function parsePath(path: string, source: "keyBy" | "replace"): string[] {
     }
 
     const property = match[1]!;
-    if (isReserved(property)) {
+    // No delta can address a reserved name, so a policy on one would never apply.
+    if (isReservedKey(property)) {
       throw new KeyfoldConfigError(`path '${path}' contains reserved property '${property}'`);
     }
     segments.push(property);
@@ -150,13 +151,8 @@ function parsePath(path: string, source: "keyBy" | "replace"): string[] {
   return segments;
 }
 
-/** Names no delta can address as a field, so a policy on one would never apply. */
-function isReserved(name: string): boolean {
-  return isUnsafeKey(name) || isOperatorKey(name);
-}
-
 function validateIdentityField(path: string, field: string): void {
-  if (typeof field !== "string" || !PROPERTY.test(field) || isReserved(field)) {
+  if (typeof field !== "string" || !PROPERTY.test(field) || isReservedKey(field)) {
     throw new KeyfoldConfigError(`keyBy path '${path}' must name a non-reserved identity field`);
   }
 }

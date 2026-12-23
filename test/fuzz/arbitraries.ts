@@ -672,9 +672,9 @@ const edit = fc.option(
 /**
  * A pair of states that is representable under `policy` by construction,
  * which must therefore diff and round-trip. The base is a valid state with a
- * non-empty item list, JSON-safe on request. The next
- * state edits item payloads and root fields, keeps every identity it does not
- * drop, and forces one structural change on the list.
+ * non-empty item list, normalized through JSON on request. The next state
+ * edits item payloads and root fields, keeps every identity it does not drop,
+ * and forces one structural change on the list.
  */
 export function transition(policy: Policy, json: boolean): fc.Arbitrary<Transition> {
   const options = mergeOptions(policy);
