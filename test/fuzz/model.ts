@@ -52,9 +52,9 @@ export function mentioned(record: object): Map<Key, unknown> {
 
 /** A field delete: a record that mentions `$delete: true` and nothing else. */
 export function isDelete(value: unknown): boolean {
-  if (!isPlain(value)) return false;
-  const fields = mentioned(value);
-  return fields.size === 1 && fields.get("$delete") === true;
+  // The marker is read alone first: without it the value may be a replacement,
+  // whose other fields the fold never reads.
+  return isPlain(value) && mentionedField(value, "$delete") === true && mentioned(value).size === 1;
 }
 
 /** One field's interpreted value, read without touching any other field. */
