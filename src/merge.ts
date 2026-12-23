@@ -23,8 +23,8 @@ const UNMENTIONED = Symbol("unmentioned");
  * base tree, and a merge that changes nothing returns `base` by reference.
  *
  * The delta must be a plain object; anything else throws `KeyfoldMergeError`,
- * and so does `$delete` or `$all` where the fold reads no operator. Every
- * operator is plain JSON, so a decoded delta needs no option.
+ * and so does a malformed or misplaced `$delete` or `$all` in an object the
+ * fold interprets. Every operator is plain JSON, so a decoded delta needs no option.
  *
  * Options whose static type carries `keyBy` admit `{ $all: [...] }` complete
  * lists in the delta type. Declare them with `satisfies MergeOptions` or

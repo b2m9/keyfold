@@ -50,8 +50,16 @@ describe("deltas over JSON", () => {
   });
 
   test("a hidden marker is no operator, as JSON drops it", () => {
-    const hidden = Object.defineProperty({}, "$delete", { value: true });
-    expect(createMerger<Record<string, unknown>>()({ a: 1 }, { a: hidden })).toEqual({ a: {} });
+    const hidden = Object.defineProperty({}, "$delete", {
+      get() {
+        throw new Error("a hidden marker was read");
+      },
+    });
+    const mergeBlob = createMerger<Record<string, unknown>>({ replace: ["blob"] });
+    const next = mergeBlob({ a: 1, blob: 1 }, { a: hidden, blob: hidden });
+
+    expect(next.a).toEqual({});
+    expect(next.blob).toBe(hidden);
   });
 
   test("a keyed list field is deleted like any other", () => {

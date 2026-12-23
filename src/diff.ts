@@ -1,5 +1,5 @@
 import { KeyfoldDiffError } from "./errors.js";
-import { enumerableOwnKeys, isPlainObject, isUnsafeKey } from "./objects.js";
+import { enumerableOwnKeys, isEnumerable, isPlainObject, isUnsafeKey } from "./objects.js";
 import { DELETE, isOperatorKey, isTombstone } from "./operators.js";
 import { compileOptions, fieldPath, ITEM, type PolicyNode } from "./paths.js";
 import { indexList } from "./reconcile.js";
@@ -235,7 +235,5 @@ function definedKeys(record: object): PropertyKey[] {
 // Presence is decided by ownership and enumerability, never by a plain read,
 // so an inherited `toString` is not a field.
 function isPresent(record: object, key: PropertyKey): boolean {
-  return (
-    Object.prototype.propertyIsEnumerable.call(record, key) && (record as Fields)[key] !== undefined
-  );
+  return isEnumerable(record, key) && (record as Fields)[key] !== undefined;
 }

@@ -108,7 +108,11 @@ describe("configuration validation", () => {
   });
 
   test("rejects an unknown option rather than ignoring it", () => {
-    for (const options of [{ keyby: { items: "id" } }, { wireDeletes: true }]) {
+    for (const options of [
+      { keyby: { items: "id" } },
+      { wireDeletes: true },
+      { [Symbol("replace")]: [] },
+    ]) {
       expect(() => createMerger(options as never)).toThrow(/unknown option/);
     }
   });

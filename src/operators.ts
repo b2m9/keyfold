@@ -1,4 +1,4 @@
-import { enumerableOwnKeys, isPlainObject, mentionedValue } from "./objects.js";
+import { enumerableOwnKeys, isEnumerable, isPlainObject, mentionedValue } from "./objects.js";
 
 /**
  * Removes an object field when used as its delta value. The operator is the
@@ -13,12 +13,14 @@ export function isOperatorKey(key: PropertyKey): boolean {
 
 /** True for `{ $delete: true }`, which mentions nothing else but a keyed item's identity. */
 export function isTombstone(value: unknown, identityField?: string): boolean {
-  if (!isPlainObject(value) || mentionedValue(value, "$delete") !== true) return false;
+  // Nearly every value holds no marker, and ownership is the cheaper test.
+  if (!isPlainObject(value) || !Object.hasOwn(value, "$delete")) return false;
+  // A hidden marker is no field, as in JSON, so it is never read: a replacement
+  // may define one as a getter.
+  if (!isEnumerable(value, "$delete") || value.$delete !== true) return false;
   // Judged by the fields the fold interprets: symbol keys count, while unsafe
-  // keys and undefined values are unmentioned everywhere, and a hidden marker
-  // is no field, as in JSON.
-  const mentioned = enumerableOwnKeys(value).filter(
-    (key) => key !== identityField && mentionedValue(value, key) !== undefined,
+  // keys and undefined values are unmentioned everywhere.
+  return enumerableOwnKeys(value).every(
+    (key) => key === "$delete" || key === identityField || mentionedValue(value, key) === undefined,
   );
-  return mentioned.length === 1 && mentioned[0] === "$delete";
 }

@@ -237,8 +237,8 @@ type IsMergeable<Value, Atomic> = Value extends Atomic
  * `Keyed` admits `{ $all: [...] }` complete lists at every array of object
  * elements, unless the element type is wholly `Atomic` or a known opaque type.
  * Like `$delete`, it cannot say which arrays are keyed or whether each entry
- * is a plain item, so the runtime checks every entry, and throws on one at an
- * unkeyed path.
+ * is a plain item, so the runtime checks every entry of a keyed list. Elsewhere
+ * `$all` throws in an object the fold interprets and is data in a replacement.
  */
 export type Delta<T, Atomic = never, Keyed extends boolean = false> = T extends Atomic
   ? T

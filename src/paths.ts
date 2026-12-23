@@ -1,5 +1,5 @@
 import { KeyfoldConfigError } from "./errors.js";
-import { isPlainObject, isUnsafeKey } from "./objects.js";
+import { enumerableOwnKeys, isPlainObject, isUnsafeKey } from "./objects.js";
 import { isOperatorKey } from "./operators.js";
 import type { MergeOptions } from "./types.js";
 
@@ -21,7 +21,7 @@ export function fieldPath(path: string, key: PropertyKey): string {
 
 const SEGMENT = /^([^.[\]]+)(\[\])?$/;
 const PROPERTY = /^[^.[\]]+$/;
-const OPTION_NAMES: ReadonlySet<string> = new Set(["keyBy", "replace"]);
+const OPTION_NAMES: ReadonlySet<PropertyKey> = new Set(["keyBy", "replace"]);
 
 /** Validate and compile path strings before any state is merged. */
 export function compileOptions(options: MergeOptions): PolicyNode {
@@ -31,8 +31,8 @@ export function compileOptions(options: MergeOptions): PolicyNode {
   if (!isPlainObject(options as unknown)) {
     throw new KeyfoldConfigError("options must be a plain object");
   }
-  for (const name of Object.keys(options)) {
-    if (!OPTION_NAMES.has(name)) throw new KeyfoldConfigError(`unknown option '${name}'`);
+  for (const name of enumerableOwnKeys(options)) {
+    if (!OPTION_NAMES.has(name)) throw new KeyfoldConfigError(`unknown option '${String(name)}'`);
   }
   if (options.keyBy !== undefined && !isPlainObject(options.keyBy)) {
     throw new KeyfoldConfigError("keyBy must be a plain object mapping paths to identity fields");
