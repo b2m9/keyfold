@@ -35,34 +35,41 @@ may affect performance; the method is in `docs/benchmarks.md`.
   `Object.is`; ordinary JSON parsing allocates fresh object and array
   replacements. Do not promise more than that.
 - **The top-level delta is a plain object.** It is not a field, so anything
-  else, operators included, throws `KeyfoldMergeError` before any work and
-  never replaces the state.
+  else throws `KeyfoldMergeError` before any work, an operator throws too, and
+  neither ever replaces the state.
 - **Replacement is a boundary.** Unkeyed arrays, non-plain objects, and paths
   configured with `replace` swap wholesale. Do not traverse, clone, sanitize,
-  or interpret operators inside them.
+  or interpret operators inside them. The one operator read at a `replace` path
+  is a field delete, a record that mentions `$delete: true` and nothing else;
+  every other value there is data.
 - **Keyed lists have stable order.** Match string and finite-number
   identities without coercion. `-0`, `NaN`, infinities, and other
   non-string, non-number identities throw `KeyfoldMergeError`, since matching,
   the scalar write, and JSON must agree on every identity. A patch list keeps
   surviving base order and appends inserts in delta order; `{ $all }` declares
   membership and order, removes by omission, and is the only plain object
-  allowed at a keyed path. Only the complete form indexes the base; a patch
-  list keeps its single base scan. Missing and duplicate identities throw, and
-  so does a bare identity the base lacks.
+  allowed at a keyed path besides a field delete. Only the complete form indexes
+  the base; a patch list keeps its single base scan. Missing and duplicate
+  identities throw, and so does a bare identity the base lacks.
 - **Deletes remain explicit and scoped.** `undefined` means unmentioned at
-  every interpreted position, keyed items and tombstones included, `DELETE`
-  removes an optional field, `DELETE_TOKEN` is interpreted only at object-field
-  positions when `wireDeletes` is enabled, and `$delete` is only a patch-list
-  tombstone; on a direct `$all` entry it throws, since omission is the delete.
-  At a keyed path, `DELETE` and the token remove the list field like any
-  other.
-  Operators outside interpreted positions are data.
+  every interpreted position, keyed items and tombstones included.
+  `{ $delete: true }`, exported as `DELETE`, removes an object field, keyed
+  lists and `replace` paths included; with an identity it is a patch-list
+  tombstone. It is matched by shape, never by reference: a record that mentions
+  `$delete: true` and nothing else. So a JSON-safe delta means the same in
+  memory and after a JSON round trip. On a direct `$all` entry it throws, since
+  omission is the delete.
+- **Operator names are reserved, never stored.** `$delete` and `$all` are
+  operators or errors in every object the fold interprets: malformed or
+  misplaced, they throw. Inside a replacement or an unkeyed array they are data,
+  so a state that really holds such a field keeps the record under `replace`.
+  The differ throws `KeyfoldDiffError` for a change that would spell one.
 - **Policies compile once.** Reject malformed, contradictory, or unreachable
-  path policy when the merger is created. A keyed-list item edge is entered
+  path policy, and unknown options, when the merger is created. A keyed-list item edge is entered
   only through reconciliation.
 - **An empty container is data; a missed operator is not.** An empty object or
-  keyed list ensures its field exists, at every position; at a keyed path only
-  `{ $all }` is a plain object, so `{}` throws there. An operator that
+  keyed list ensures its field exists, at every position; at a keyed path the
+  only plain objects are operators, so `{}` throws there. An operator that
   finds nothing to do collapses to the base reference and never conjures a
   container. `{ $all: [] }` is data: it always leaves an empty list.
   Emptiness counts the fields the fold interprets, so a JSON-safe delta means
@@ -85,7 +92,8 @@ may affect performance; the method is in `docs/benchmarks.md`.
   patch list updates, appends, and tombstones removals while the survivors
   keep base order; a move or an insert before a survivor uses `{ $all }`, and
   so does a removal that `{ $all }` spells smaller in JSON. Which form it picks
-  is not a guarantee. Its field deletes are always `DELETE`, and it throws
+  is not a guarantee. Its field deletes are always `DELETE`, so
+  `JSON.stringify` alone carries a JSON-safe diff, and it throws
   `KeyfoldDiffError` only for a changed value it cannot encode. A semantic
   change to the fold updates the differ and the round-trip guarantee with it.
 
@@ -97,8 +105,7 @@ or RFC 7396 implementation.
 
 - Prefer removing code to adding it. A new option, operator, path feature, or
   public export must earn its maintenance cost.
-- Compose behavior from `keyBy`, `replace`, and `wireDeletes` before adding a
-  new primitive.
+- Compose behavior from `keyBy` and `replace` before adding a new primitive.
 - Keep runtime behavior and `Delta<T>` honest about their different limits.
   Paths written in a `CheckedMergeOptions<State>` literal are checked for
   existence and shape where the state names its fields; outside open

@@ -1,5 +1,5 @@
 import fc from "fast-check";
-import { DELETE, DELETE_TOKEN, type MergeOptions } from "../../src/index.js";
+import { DELETE, type MergeOptions } from "../../src/index.js";
 import { childPath, define, isPlain, ownKeys, representable } from "./model.js";
 
 type Fields = Record<PropertyKey, unknown>;
@@ -38,7 +38,6 @@ export interface Policy {
   readonly itemSwap: boolean;
   readonly opaqueReplaced: boolean;
   readonly blobReplaced: boolean;
-  readonly wireDeletes: boolean;
 }
 
 export const policy: fc.Arbitrary<Policy> = fc
@@ -48,7 +47,6 @@ export const policy: fc.Arbitrary<Policy> = fc
     itemSwap: fc.boolean(),
     opaqueReplaced: fc.boolean(),
     blobReplaced: fc.boolean(),
-    wireDeletes: fc.boolean(),
   })
   .map((toggles) => {
     // Policies below a swapped item are unreachable, so they are dropped
@@ -60,7 +58,6 @@ export const policy: fc.Arbitrary<Policy> = fc
       partsKeyed: itemsFolded && toggles.partsKeyed,
       opaqueReplaced: itemsFolded && toggles.opaqueReplaced,
       blobReplaced: toggles.blobReplaced,
-      wireDeletes: toggles.wireDeletes,
     };
   });
 
@@ -72,7 +69,7 @@ export function mergeOptions(policy: Policy): MergeOptions {
   if (policy.itemSwap) replace.push("items[]");
   if (policy.opaqueReplaced) replace.push("items[].opaque");
   if (policy.blobReplaced) replace.push("blob");
-  return { keyBy, replace, wireDeletes: policy.wireDeletes };
+  return { keyBy, replace };
 }
 
 // ---------------------------------------------------------------------------
@@ -140,26 +137,16 @@ class Opaque {
 const atomic = fc.constantFrom<unknown>(new Opaque(1), new Date(0));
 const memoryScalar = fc.oneof(
   fc.integer({ min: -2, max: 2 }),
-  fc.constantFrom<unknown>(-0, Number.NaN, Infinity, null, true, false, "", "x", DELETE_TOKEN),
+  fc.constantFrom<unknown>(-0, Number.NaN, Infinity, null, true, false, "", "x"),
 );
 const jsonScalar = fc.oneof(
   fc.integer({ min: -2, max: 2 }),
-  fc.constantFrom<unknown>(null, true, false, "", "x", DELETE_TOKEN),
+  fc.constantFrom<unknown>(null, true, false, "", "x"),
 );
 const depth = { depthSize: "small", maxDepth: 3, withCrossShrink: true } as const;
 
-/**
- * A small identity alphabet so deltas collide with base items. The wire token
- * is rarer, since it is not an identity under `wireDeletes`.
- */
-function identity(withToken: boolean): fc.Arbitrary<unknown> {
-  const common = fc.constantFrom<unknown>("a", "b", "", "0", 0, 1);
-  if (!withToken) return common;
-  return fc.oneof(
-    { weight: 12, arbitrary: common },
-    { weight: 1, arbitrary: fc.constant(DELETE_TOKEN) },
-  );
-}
+/** A small identity alphabet so deltas collide with base items. */
+const id = fc.constantFrom<unknown>("a", "b", "", "0", 0, 1);
 
 /**
  * Copies a generated record, so the decorations never land on a value
@@ -223,6 +210,12 @@ function uniqueList(item: fc.Arbitrary<Fields>, idField: string, minLength = 0) 
 // ---------------------------------------------------------------------------
 // States
 
+/** Field names, where the names reserved for operators are rare: a fold rejects them. */
+const fieldName = fc.oneof(
+  { weight: 30, arbitrary: fc.constantFrom("a", "b", "c", "[]") },
+  { weight: 1, arbitrary: fc.constantFrom("$delete", "$all") },
+);
+
 const baseValue = fc.letrec<{ value: unknown; record: Fields }>((tie) => ({
   value: fc.oneof(
     depth,
@@ -231,11 +224,7 @@ const baseValue = fc.letrec<{ value: unknown; record: Fields }>((tie) => ({
     fc.array(tie("value"), { maxLength: 3 }),
     atomic,
   ),
-  record: extend(
-    fc.dictionary(fc.constantFrom("a", "b", "c", "[]"), tie("value"), { maxKeys: 3 }),
-    tie("value"),
-    unsafeData,
-  ),
+  record: extend(fc.dictionary(fieldName, tie("value"), { maxKeys: 3 }), tie("value"), unsafeData),
 })).value;
 
 /**
@@ -247,7 +236,6 @@ const baseValue = fc.letrec<{ value: unknown; record: Fields }>((tie) => ({
  * array. Otherwise a keyed list is occasionally corrupt.
  */
 function stateFor(validFor?: Policy): fc.Arbitrary<Fields> {
-  const id = identity(validFor?.wireDeletes !== true);
   const keyedList = (item: fc.Arbitrary<Fields>, idField: string) => {
     const valid = uniqueList(item, idField);
     if (validFor) return valid;
@@ -344,9 +332,8 @@ function deltaFor(memory: boolean, policy?: Policy): fc.Arbitrary<unknown> {
   };
   const scalar = memory ? memoryScalar : jsonScalar;
   const operator = memory
-    ? fc.constantFrom<unknown>(DELETE, DELETE_TOKEN, undefined)
-    : fc.constantFrom<unknown>(DELETE_TOKEN, undefined);
-  const id = identity(true);
+    ? fc.constantFrom<unknown>(DELETE, { $delete: true, a: undefined }, undefined)
+    : fc.constantFrom<unknown>(DELETE, undefined);
   const decorate = (records: fc.Arbitrary<Fields>, symbolValue?: fc.Arbitrary<unknown>) =>
     memory ? extend(records, symbolValue, trap) : records;
   const record = (
@@ -355,7 +342,7 @@ function deltaFor(memory: boolean, policy?: Policy): fc.Arbitrary<unknown> {
     symbolValue?: fc.Arbitrary<unknown>,
   ) => decorate(fc.record(fields, { requiredKeys, noNullPrototype: !memory }), symbolValue);
   const dictionary = (values: fc.Arbitrary<unknown>) =>
-    fc.dictionary(fc.constantFrom("a", "b", "c", "[]", "$delete", "$all"), values, {
+    fc.dictionary(fieldName, values, {
       maxKeys: 3,
       noNullPrototype: !memory,
     });
@@ -558,7 +545,7 @@ function deltaFor(memory: boolean, policy?: Policy): fc.Arbitrary<unknown> {
     [],
     [{}],
     DELETE,
-    DELETE_TOKEN,
+    { $all: [] },
     0,
     new Opaque(2),
     new Date(0),
@@ -618,7 +605,7 @@ export function evolve(
       case "other":
         return to;
       case "operator":
-        return pick<unknown>(DELETE, DELETE_TOKEN, undefined);
+        return pick<unknown>(DELETE, { $delete: 1 }, { $all: [] }, undefined);
       default:
         return isPlain(from) ? blendRecord(from, isPlain(to) ? to : {}, path) : to;
     }
@@ -685,14 +672,14 @@ const edit = fc.option(
 /**
  * A pair of states that is representable under `policy` by construction,
  * which must therefore diff and round-trip. The base is a valid state with a
- * non-empty item list, normalized through JSON under `wireDeletes`. The next
+ * non-empty item list, JSON-safe on request. The next
  * state edits item payloads and root fields, keeps every identity it does not
  * drop, and forces one structural change on the list.
  */
-export function transition(policy: Policy): fc.Arbitrary<Transition> {
+export function transition(policy: Policy, json: boolean): fc.Arbitrary<Transition> {
   const options = mergeOptions(policy);
   const normalize = (tree: Fields): Fields =>
-    policy.wireDeletes ? (JSON.parse(JSON.stringify(tree)) as Fields) : tree;
+    json ? (JSON.parse(JSON.stringify(tree)) as Fields) : tree;
   const base = validState(policy)
     .map(normalize)
     .filter(

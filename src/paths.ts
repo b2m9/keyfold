@@ -1,5 +1,6 @@
 import { KeyfoldConfigError } from "./errors.js";
-import { isPlainObject, UNSAFE_KEYS } from "./objects.js";
+import { isPlainObject, isUnsafeKey } from "./objects.js";
+import { isOperatorKey } from "./operators.js";
 import type { MergeOptions } from "./types.js";
 
 /** The policy-tree edge used when recursion enters a keyed-list item. */
@@ -18,25 +19,20 @@ export function fieldPath(path: string, key: PropertyKey): string {
   return path === "" ? key : `${path}.${key}`;
 }
 
-export interface CompiledOptions {
-  root: PolicyNode;
-  wireDeletes: boolean;
-}
-
 const SEGMENT = /^([^.[\]]+)(\[\])?$/;
 const PROPERTY = /^[^.[\]]+$/;
-const RESERVED_IDENTITY_FIELDS = new Set(["$delete", ...UNSAFE_KEYS]);
+const OPTION_NAMES: ReadonlySet<string> = new Set(["keyBy", "replace"]);
 
 /** Validate and compile path strings before any state is merged. */
-export function compileOptions(options: MergeOptions): CompiledOptions {
+export function compileOptions(options: MergeOptions): PolicyNode {
   // Container shapes are checked before any field is parsed, so a malformed
   // container reports KeyfoldConfigError rather than a native TypeError from
   // an internal call site, or a policy that is silently dropped.
   if (!isPlainObject(options as unknown)) {
     throw new KeyfoldConfigError("options must be a plain object");
   }
-  if (options.wireDeletes !== undefined && typeof options.wireDeletes !== "boolean") {
-    throw new KeyfoldConfigError("wireDeletes must be a boolean");
+  for (const name of Object.keys(options)) {
+    if (!OPTION_NAMES.has(name)) throw new KeyfoldConfigError(`unknown option '${name}'`);
   }
   if (options.keyBy !== undefined && !isPlainObject(options.keyBy)) {
     throw new KeyfoldConfigError("keyBy must be a plain object mapping paths to identity fields");
@@ -129,7 +125,7 @@ export function compileOptions(options: MergeOptions): CompiledOptions {
     validateReachability(root, policy.path, policy.segments);
   }
 
-  return { root, wireDeletes: options.wireDeletes === true };
+  return root;
 }
 
 function parsePath(path: string, source: "keyBy" | "replace"): string[] {
@@ -144,7 +140,7 @@ function parsePath(path: string, source: "keyBy" | "replace"): string[] {
     }
 
     const property = match[1]!;
-    if (UNSAFE_KEYS.has(property)) {
+    if (isReserved(property)) {
       throw new KeyfoldConfigError(`path '${path}' contains reserved property '${property}'`);
     }
     segments.push(property);
@@ -154,8 +150,13 @@ function parsePath(path: string, source: "keyBy" | "replace"): string[] {
   return segments;
 }
 
+/** Names no delta can address as a field, so a policy on one would never apply. */
+function isReserved(name: string): boolean {
+  return isUnsafeKey(name) || isOperatorKey(name);
+}
+
 function validateIdentityField(path: string, field: string): void {
-  if (typeof field !== "string" || !PROPERTY.test(field) || RESERVED_IDENTITY_FIELDS.has(field)) {
+  if (typeof field !== "string" || !PROPERTY.test(field) || isReserved(field)) {
     throw new KeyfoldConfigError(`keyBy path '${path}' must name a non-reserved identity field`);
   }
 }

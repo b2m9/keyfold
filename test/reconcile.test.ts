@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { createMerger, DELETE, DELETE_TOKEN, KeyfoldMergeError, type Delta } from "../src/index.js";
+import { createMerger, DELETE, KeyfoldMergeError, type Delta } from "../src/index.js";
 
 interface Component {
   sku: string | number;
@@ -405,30 +405,19 @@ describe("complete lists", () => {
     expect(base).toEqual(snapshot);
   });
 
-  test("rejects the wire token as a bare identity under wireDeletes", () => {
-    const wireMerge = createMerger<Board>({ keyBy: { cards: "id" }, wireDeletes: true });
-    expect(() => wireMerge(board(), { cards: { $all: [DELETE_TOKEN] } })).toThrow(/wire token/);
-  });
-
   test("validates a touched base list even for a clear", () => {
     const base = board();
     base.cards.push({ id: 1, title: "duplicate" });
     expect(() => mergeBoard(base, { cards: { $all: [] } })).toThrow(/duplicate identity/);
   });
 
-  test("is data outside a keyed path", () => {
-    const mergeUnknown = createMerger<Record<string, unknown>>({
-      keyBy: { items: "id" },
-      replace: ["blob"],
-    });
+  test("throws at an unkeyed path, and is data inside a replacement", () => {
+    const mergeUnknown = createMerger<Record<string, unknown>>({ replace: ["blob"] });
+    const base = { list: [1], blob: [2] };
     const blob = { $all: [] };
-    const next = mergeUnknown({ list: [1], blob: [2] }, {
-      list: { $all: [1] },
-      blob,
-    } as Delta<Record<string, unknown>>);
 
-    expect(next).toEqual({ list: { $all: [1] }, blob });
-    expect(next.blob).toBe(blob);
+    expect(() => mergeUnknown(base, { list: { $all: [1] } })).toThrow(KeyfoldMergeError);
+    expect(mergeUnknown(base, { blob }).blob).toBe(blob);
   });
 });
 

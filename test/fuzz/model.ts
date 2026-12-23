@@ -5,7 +5,7 @@
  * `difference`. A disagreement is triaged against the README, not assumed to
  * be a library bug.
  */
-import { DELETE, DELETE_TOKEN, type MergeOptions } from "../../src/index.js";
+import type { MergeOptions } from "../../src/index.js";
 
 export class ModelError extends Error {}
 
@@ -16,6 +16,7 @@ type Identity = string | number;
 /** A slot with no own field, distinct from a field that holds `undefined`. */
 const ABSENT = Symbol("absent");
 const UNSAFE = new Set<Key>(["__proto__", "constructor", "prototype"]);
+const OPERATORS = new Set<Key>(["$delete", "$all"]);
 
 /** Every container the model builds, mapped to the base slot it was folded onto. */
 const origins = new WeakMap<object, unknown>();
@@ -46,6 +47,13 @@ export function mentioned(record: object): Map<Key, unknown> {
     if (value !== undefined) fields.set(key, value);
   }
   return fields;
+}
+
+/** A field delete: a record that mentions `$delete: true` and nothing else. */
+function isDelete(value: unknown): boolean {
+  if (!isPlain(value)) return false;
+  const fields = mentioned(value);
+  return fields.size === 1 && fields.get("$delete") === true;
 }
 
 /** One field's interpreted value, read without touching any other field. */
@@ -83,8 +91,6 @@ export function define(record: Fields, key: Key, value: unknown): void {
 export function createModel(options: MergeOptions): (base: unknown, delta: unknown) => unknown {
   const keyBy = new Map(Object.entries(options.keyBy ?? {}));
   const replace = new Set(options.replace ?? []);
-  const isDelete = (value: unknown) =>
-    value === DELETE || (options.wireDeletes === true && value === DELETE_TOKEN);
 
   function fold(slot: unknown, delta: unknown, path: string | null): unknown {
     if (path !== null && replace.has(path)) return delta;
@@ -106,6 +112,7 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
 
     const writes = new Map<Key, unknown>();
     for (const [key, value] of fields) {
+      if (OPERATORS.has(key)) throw new ModelError("a malformed or misplaced operator");
       const present = target !== undefined && Object.hasOwn(target, key);
       if (isDelete(value)) {
         if (present) writes.set(key, ABSENT);
@@ -134,7 +141,6 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
 
   function validIdentity(id: unknown): Identity {
     if (!isIdentity(id)) throw new ModelError("invalid identity");
-    if (isDelete(id)) throw new ModelError("the wire token is not an identity");
     return id;
   }
 
@@ -255,8 +261,6 @@ export function sameData(a: unknown, b: unknown): boolean {
 export function representable(options: MergeOptions, tree: unknown): boolean {
   const keyBy = options.keyBy ?? {};
   const replace = new Set(options.replace ?? []);
-  const isDelete = (value: unknown) =>
-    value === DELETE || (options.wireDeletes === true && value === DELETE_TOKEN);
 
   const visit = (value: unknown, path: string | null): boolean => {
     if (path !== null && replace.has(path)) return true;
@@ -268,7 +272,12 @@ export function representable(options: MergeOptions, tree: unknown): boolean {
     return ownKeys(value).every((key) => {
       const field = value[key];
       if (field === undefined) return true;
-      return !UNSAFE.has(key) && !isDelete(field) && visit(field, childPath(path, key));
+      return (
+        !UNSAFE.has(key) &&
+        !OPERATORS.has(key) &&
+        !isDelete(field) &&
+        visit(field, childPath(path, key))
+      );
     });
   };
   const list = (items: unknown[], idField: string, itemPath: string): boolean => {
@@ -277,7 +286,7 @@ export function representable(options: MergeOptions, tree: unknown): boolean {
     return Array.from(items).every((item) => {
       if (!isPlain(item)) return false;
       const id = mentionedField(item, idField);
-      if (!isIdentity(id) || isDelete(id) || seen.has(id)) return false;
+      if (!isIdentity(id) || seen.has(id)) return false;
       if (mentionedField(item, "$delete") !== undefined) return false;
       seen.add(id);
       return visit(item, itemPath);

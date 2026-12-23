@@ -1,8 +1,8 @@
 import { KeyfoldMergeError } from "./errors.js";
 import { copyPlainObject, enumerableOwnKeys, isPlainObject, mentionedValue } from "./objects.js";
+import { isOperatorKey, isTombstone } from "./operators.js";
 import { compileOptions, fieldPath, ITEM, type PolicyNode } from "./paths.js";
-import { reconcile, reconcileAll, type FoldContext } from "./reconcile.js";
-import { DELETE, DELETE_TOKEN } from "./sentinels.js";
+import { reconcile, reconcileAll } from "./reconcile.js";
 import type { Delta, MergeOptions } from "./types.js";
 
 /**
@@ -22,7 +22,9 @@ const UNMENTIONED = Symbol("unmentioned");
  * returning, so invalid input can throw without ever partially mutating the
  * base tree, and a merge that changes nothing returns `base` by reference.
  *
- * The delta must be a plain object; anything else throws `KeyfoldMergeError`.
+ * The delta must be a plain object; anything else throws `KeyfoldMergeError`,
+ * and so does `$delete` or `$all` where the fold reads no operator. Every
+ * operator is plain JSON, so a decoded delta needs no option.
  *
  * Options whose static type carries `keyBy` admit `{ $all: [...] }` complete
  * lists in the delta type. Declare them with `satisfies MergeOptions` or
@@ -39,11 +41,7 @@ export function createMerger<T, Atomic = never>(
 export function createMerger<T, Atomic = never>(
   options: MergeOptions = {},
 ): (base: T, delta: Delta<T, Atomic, true>) => T {
-  const compiled = compileOptions(options);
-  const context: FoldContext = {
-    wireDeletes: compiled.wireDeletes,
-    fold: (base, delta, policy, path) => fold(base, delta, policy, context, path),
-  };
+  const root = compileOptions(options);
 
   return (base, delta) => {
     // The top level is not a field: replace or operator semantics here would
@@ -51,7 +49,7 @@ export function createMerger<T, Atomic = never>(
     if (!isPlainObject(delta)) {
       throw new KeyfoldMergeError("delta must be a plain object");
     }
-    return fold(base, delta, compiled.root, context, "") as T;
+    return fold(base, delta, root, "") as T;
   };
 }
 
@@ -59,7 +57,6 @@ function fold(
   base: unknown,
   delta: unknown,
   policy: PolicyNode | undefined,
-  context: FoldContext,
   path: string,
 ): unknown {
   // Replace is deliberately a pointer swap: no traversal or sanitizing pass.
@@ -69,7 +66,7 @@ function fold(
     const workingBase = Array.isArray(base) ? base : [];
     const itemPolicy = policy.children?.get(ITEM);
     if (Array.isArray(delta)) {
-      const folded = reconcile(workingBase, delta, policy.keyField, itemPolicy, context, path);
+      const folded = reconcile(workingBase, delta, policy.keyField, itemPolicy, fold, path);
       // A synthetic container is scaffolding, not a write, so item operations
       // that all found nothing collapse back to the original value. An empty
       // list is not a failed operation: it is data, and it materializes.
@@ -78,13 +75,13 @@ function fold(
     // At a keyed path the object position is the complete-list operator. It
     // is data: it always leaves the list it declares, so it never collapses.
     if (isPlainObject(delta)) {
-      return reconcileAll(workingBase, delta, policy.keyField, itemPolicy, context, path);
+      return reconcileAll(workingBase, delta, policy.keyField, itemPolicy, fold, path);
     }
   }
 
   if (isPlainObject(delta)) {
     const workingBase = isPlainObject(base) ? base : {};
-    const folded = foldObject(workingBase, delta, policy, context, path);
+    const folded = foldObject(workingBase, delta, policy, path);
     // An empty container is data, so it keeps the container it was folded
     // onto. Otherwise a synthetic container that took no write is scaffolding
     // from an operation that found nothing, and collapses back.
@@ -99,7 +96,6 @@ function foldObject(
   base: Record<string, unknown>,
   delta: Record<string, unknown>,
   policy: PolicyNode | undefined,
-  context: FoldContext,
   path: string,
 ): Record<string, unknown> | typeof UNMENTIONED {
   const baseByKey = base as Record<PropertyKey, unknown>;
@@ -111,12 +107,20 @@ function foldObject(
   for (const key of enumerableOwnKeys(delta)) {
     const value = mentionedValue(delta, key);
     if (value === undefined) continue;
+    // Every well-formed operator is consumed before its object is folded, so
+    // one that arrives here is malformed or misplaced, never data.
+    if (isOperatorKey(key)) {
+      throw new KeyfoldMergeError(
+        `'${fieldPath(path, key)}' is reserved: a field delete is exactly { $delete: true }, ` +
+          `and { $all: [...] } needs a keyBy path`,
+      );
+    }
 
     // Past this guard the field is one the fold interprets, so the delta is
     // an operation rather than an empty container, however it turns out.
     mentioned = true;
     const hasBase = Object.hasOwn(base, key);
-    if (value === DELETE || (context.wireDeletes && value === DELETE_TOKEN)) {
+    if (isTombstone(value)) {
       if (hasBase) {
         next ??= copyPlainObject(base) as Record<PropertyKey, unknown>;
         delete next[key];
@@ -128,7 +132,7 @@ function foldObject(
     // here: only keyed nodes carry it, and they never enter the object fold.
     const childPolicy = typeof key === "string" ? policy?.children?.get(key) : undefined;
     const baseValue = hasBase ? baseByKey[key] : undefined;
-    const folded = fold(baseValue, value, childPolicy, context, fieldPath(path, key));
+    const folded = fold(baseValue, value, childPolicy, fieldPath(path, key));
     if (!Object.is(folded, baseValue)) {
       next ??= copyPlainObject(base) as Record<PropertyKey, unknown>;
       next[key] = folded;

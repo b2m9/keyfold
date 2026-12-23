@@ -1,5 +1,5 @@
 /** Keys a recursive merge must never follow. */
-export const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
+const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
 export function isUnsafeKey(key: PropertyKey): boolean {
   return typeof key === "string" && UNSAFE_KEYS.has(key);
