@@ -43,12 +43,12 @@ export type Delta<T, O extends MergeOptions = {}, Atomic = never> = unknown exte
 
 /**
  * The delta a differ returns, for a merger with the same state and options
- * types. It is plain JSON data, but its fields are not readable through the
- * type: a differ may emit a delete, `{ $all }`, or a partial record at any of
- * them, whatever the field's own type is.
+ * types. Its fields are not readable through the type: a differ may emit a
+ * delete, `{ $all }`, or a partial record at any of them, whatever the field's
+ * own type is.
  *
- * Share one literal options value between the two: types cannot tell two
- * `MergeOptions` values apart.
+ * Share one literal options value between the two: types cannot tell apart two
+ * values of a wider options type, such as `MergeOptions`.
  */
 export declare class GeneratedDelta<T, O extends MergeOptions = {}> {
   // Protected members keep the type nominal and, unlike private ones, survive in
@@ -114,21 +114,19 @@ export interface PlainDiffer<T, Atomic = never> extends Differ<T> {
 export type CheckedOptions<T, O extends MergeOptions, Atomic = never> = [O] extends [never]
   ? O // Never taken: it is where TypeScript infers O, with its literals, from.
   : {
-      readonly keyBy?: O extends { readonly keyBy: infer K }
-        ? CheckedKeyBy<T, K, Atomic>
-        : Unchecked<O, "keyBy">;
-      readonly replace?: O extends { readonly replace: infer Paths }
-        ? { readonly [I in keyof Paths]: CheckedPath<T, Paths[I], Atomic> }
-        : Unchecked<O, "replace">;
+      readonly keyBy?: CheckedKeyBy<T, Option<O, "keyBy">, Atomic>;
+      readonly replace?: CheckedReplace<T, Option<O, "replace">, Atomic>;
     } &
       // Every option `O` names must be passed, and a misspelled one is refused.
       { readonly [Option in keyof O]: Option extends keyof MergeOptions ? unknown : never };
 
-// An option `O` lacks has to be missing. `options ?? {}` has the type `{}`, which
-// would otherwise hide the policy it may hold.
-type Unchecked<O, Option extends keyof MergeOptions> = Option extends keyof O
-  ? O[Option]
-  : undefined;
+// What an option holds when it is there. One that `O` lacks has to be missing:
+// `options ?? {}` has the type `{}`, which would otherwise hide a policy.
+type Option<O, Name extends keyof MergeOptions> = O extends MergeOptions
+  ? Name extends keyof O
+    ? Exclude<O[Name], undefined>
+    : never
+  : never;
 
 // Walks each written path instead of enumerating every path of `T`, so its cost
 // follows the policy, and a recursive state needs no depth limit. Paths near a
@@ -159,6 +157,10 @@ type Unlisted<T, P, Atomic> = P extends string
     ? NearPath<T, P, Atomic>
     : never
   : never;
+
+type CheckedReplace<T, Paths extends readonly unknown[], Atomic> = {
+  readonly [I in keyof Paths]: CheckedPath<T, Paths[I], Atomic>;
+};
 
 type CheckedPath<T, P, Atomic> = P extends string
   ? IsExact<P> extends true
@@ -275,7 +277,8 @@ type NameOf<K> = K extends string | number
 type Rules<O> = KeyRules<O> | ReplaceRules<O>;
 
 // A rule the type cannot be sure of is left out: its list then takes whole items
-// and no operator, which fits the state keyed or not. A record spread over a
+// and no operator, which fits the state keyed or not, unless an item declares
+// `$delete`. An optional `keyBy` counts as unsure. A record spread over a
 // literal path goes unseen, since TypeScript types it as if it held nothing.
 type KeyRules<O> = [O] extends [{ readonly keyBy: infer K }]
   ? false extends (K extends unknown ? IsExact<keyof K> : never)
@@ -288,16 +291,15 @@ type KeyRule<K, P extends keyof K> = P extends string | number
     : never
   : never;
 
-// Unlike `keyBy`, an unknown `replace` path is not safe to leave out: it could
-// be any field, so `[open` swaps them all.
-type ReplaceRules<O> = "replace" extends (O extends unknown ? keyof O : never)
-  ? [O] extends [{ readonly replace: readonly (infer P)[] }]
-    ? P extends string
-      ? IsExact<P> extends true
-        ? `${Edges<P>}.[swap`
-        : "[open"
-      : never
-    : "[open"
+// A path that may be replaced takes a whole value, so that a swap loses nothing.
+// An unknown one could be any field, so `[open` swaps them all.
+type ReplaceRules<O> = ReplaceRule<Option<O, "replace">>;
+type ReplaceRule<Paths> = Paths extends readonly (infer P extends string)[]
+  ? P extends unknown
+    ? IsExact<P> extends true
+      ? `${Edges<P>}.[swap`
+      : "[open"
+    : never
   : never;
 
 /** False for `string` and template patterns, which name no single path. */
@@ -378,8 +380,15 @@ type Fields<V, R extends string, Atomic> = [keyof V] extends [never]
       readonly [K in keyof V]?:
         | ValueDelta<V[K], StepField<R, K>, Atomic>
         | undefined
-        | ({} extends Pick<V, K> ? Delete : never);
+        | ({} extends Pick<V, K> ? DeleteOf<V[K]> : never);
     } & NoOperator;
+
+// A delete mentions nothing else. TypeScript reports an extra field only on a
+// fresh literal, so the fields a delete lacks are ruled out by name.
+type DeleteOf<V> = Delete & { readonly [K in Lacking<V> | "$all"]?: undefined };
+type Lacking<V> = V extends Scalar | readonly unknown[]
+  ? never
+  : keyof { [K in keyof V as Delete extends Record<K, unknown> ? never : K]: 0 };
 
 // Operator names are never fields of a delta: without this, a required
 // dictionary would accept DELETE, and any dictionary a misplaced `$all`.

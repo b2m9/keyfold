@@ -214,6 +214,17 @@ swappableMerge({}, { swapped: { $delete: true, x: 1 } });
 swappableMerge({}, { rows: { $delete: true, $all: [] } });
 // @ts-expect-error nor does an atomic value
 swappableMerge({}, { model: { $delete: true, value: 1 } });
+// TypeScript reports an extra field on a fresh literal alone, so a shared value counts too.
+const mixedSwap = { $delete: true, x: 1 } as const;
+// @ts-expect-error a partial value would be stored, marker included
+swappableMerge({}, { swapped: mixedSwap });
+const mixedList = { $delete: true, $all: [] } as const;
+// @ts-expect-error a complete list carries no marker
+swappableMerge({}, { rows: mixedList });
+const decodedDelete = { $delete: true } as const;
+swappableMerge({}, { swapped: decodedDelete, rows: { $delete: true, $all: undefined } });
+// A delete inherits what a class may declare.
+createMerger<{ at?: Date; price?: { toString(): string } }>()({}, { at: DELETE, price: DELETE });
 // A swapped type without known fields still takes any value it allows.
 declare const open: { meta: object; payload: {}; raw: unknown; loose: any };
 createMerger<typeof open>().with({ replace: ["meta", "payload", "raw", "loose"] })(open, {
@@ -356,6 +367,23 @@ createMerger<Shape>().with({ ...widened, replace: [] })(shape, { nested: { optio
 declare const maybeKeyed: { readonly keyBy: { readonly items: "id" } } | {};
 // @ts-expect-error nor may a policy that only some options hold be counted on
 createMerger<Shape>().with(maybeKeyed)(shape, { items: [tombstone] });
+// An optional option is that one or none, so what holds for both is let through.
+declare const optionalKey: { readonly keyBy?: { readonly items: "id" } };
+createMerger<Shape>().with(optionalKey)(shape, { items: [{ id: "a", value: 1 }] });
+// @ts-expect-error `items` may not be keyed
+createMerger<Shape>().with(optionalKey)(shape, { items: [tombstone] });
+declare const optionalSwap: { readonly replace?: readonly ["nested"] };
+createMerger<Shape>().with(optionalSwap)(shape, { optional: DELETE, nested: { required: 1 } });
+// @ts-expect-error `nested` may be replaced
+createMerger<Shape>().with(optionalSwap)(shape, { nested: { optional: 1 } });
+declare const otherSwap: { readonly replace?: readonly ["items"] };
+createMerger<Shape>().with(otherSwap)(shape, { nested: { optional: 1 } });
+declare const optionalTypo: { readonly keyBy?: { readonly items: "idd" } };
+// @ts-expect-error its paths are checked like any other
+createMerger<Shape>().with(optionalTypo);
+declare const optionalSwapTypo: { readonly replace?: readonly ["nestde"] };
+// @ts-expect-error for `replace` as well
+createMerger<Shape>().with(optionalSwapTypo);
 declare const either: "id" | "note";
 // @ts-expect-error nor an identity that could be another
 createMerger<Shape>().with({ keyBy: { items: either } })(shape, { items: [tombstone] });

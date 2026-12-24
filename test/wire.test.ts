@@ -78,7 +78,7 @@ describe("deltas over JSON", () => {
   test("a replacement or an unkeyed array holds operators as data", () => {
     const literal = { $delete: true, value: { $delete: true } };
     const tags = [{ $delete: true }];
-    const next = merge(base, { literal, tags } as Delta<State, typeof options>);
+    const next = merge(base, { literal, tags } as unknown as Delta<State, typeof options>);
 
     expect(next.literal).toBe(literal);
     expect(next.tags).toBe(tags);
