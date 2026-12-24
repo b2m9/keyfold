@@ -101,9 +101,9 @@ export interface PlainDiffer<T, Atomic = never> extends Differ<T> {
 /**
  * The options type `O` with each literal path checked against the state `T`,
  * as `with` takes it: a path names a position of `T`, and an identity is
- * a required `string | number` field of every item the list can hold. Paths
- * without a literal type pass unchecked, and so do paths below an `unknown`
- * field, apart from the reserved segment `*`.
+ * a required `string | number` field of every item the list can hold. Unchecked
+ * are paths without a literal type, every path of a `keyBy` map that holds one,
+ * and paths below an `unknown` field, where only `*` is refused.
  *
  * Exported so that a consumer's emitted declarations can name it. Inlined, it
  * expands without end.
@@ -169,17 +169,11 @@ type CheckedReplace<T, Paths extends readonly unknown[], Atomic> = {
   readonly [I in keyof Paths]: CheckedPath<T, Paths[I], Atomic>;
 };
 
-// A path near a dictionary entry can be any name, `*` included, so a union that
-// holds a `*` path is refused before any of its members can offer one.
-type CheckedPath<T, P, Atomic> = [WildcardIn<P>] extends [never]
-  ? P extends string
-    ? [IsExact<P>, At<T, P, Atomic>] extends [true, never]
-      ? NearPath<T, P, Atomic>
-      : P
+type CheckedPath<T, P, Atomic> = P extends string
+  ? [IsExact<P>, At<T, P, Atomic>] extends [true, never]
+    ? NearPath<T, P, Atomic>
     : P
-  : never;
-
-type WildcardIn<P> = Extract<`.${P & string}.`, `${string}.*${"." | "[]."}${string}`>;
+  : P;
 
 /** Names the cause when shared options lost their literal types, for the compiler's message. */
 interface NeedsAsConst<Identity> {
@@ -233,7 +227,7 @@ type FieldAt<T, Name extends string, Atomic> = Name extends "*"
 
 /** The fields that a path or identity can mean: a string cannot tell `0` from `"0"`. */
 type FieldNamed<V, Name extends string> = V extends unknown
-  ? Present<Pick<V, KeyNamed<V, Name>>[KeyNamed<V, Name>]>
+  ? Pick<V, KeyNamed<V, Name>>[KeyNamed<V, Name>]
   : never;
 type KeyNamed<V, Name extends string> = Extract<Spelling<Name>, keyof V>;
 type Spelling<Name extends string> =
@@ -255,14 +249,14 @@ type NearPath<T, Path extends string, Atomic> = Path extends `${infer Head}.${in
     : `${Head}.${NearPath<StepInto<T, Head, Atomic>, Rest, Atomic>}`
   : SegmentsOf<Mergeable<T, Atomic>, Atomic>;
 
+// Only names a path may use: a suggestion is also accepted, so an index signature
+// would let any name through.
 type SegmentsOf<V, Atomic> = V extends unknown
   ? {
-      [K in keyof V]-?: K extends "*"
-        ? never
-        : K extends string | number
-          ? NameOf<K> | ([ItemOf<Present<V[K]>, Atomic>] extends [never] ? never : `${NameOf<K>}[]`)
-          : never;
-    }[keyof V]
+      [K in Exclude<NamedField<V>, "*">]:
+        | K
+        | ([ItemOf<FieldNamed<V, K>, Atomic>] extends [never] ? never : `${K}[]`);
+    }[Exclude<NamedField<V>, "*">]
   : never;
 
 /** A field as a path spells it; the grammar has no escaping, and reserved names are never policy. */
@@ -404,7 +398,7 @@ type NoOperator = Unmarked & { readonly $all?: undefined };
 type ListDelta<Item, R extends string, Id extends string, Atomic> =
   | readonly (ItemDelta<Item, R, Id, Atomic> | Tombstone<Item, Id>)[]
   | (Unmarked & {
-      readonly $all: readonly (ItemDelta<Item, R, Id, Atomic> | FieldNamed<Item, Id>)[];
+      readonly $all: readonly (ItemDelta<Item, R, Id, Atomic> | Present<FieldNamed<Item, Id>>)[];
     });
 
 // An item that is no object throws in a keyed list, so it is not offered. A

@@ -116,8 +116,9 @@ or RFC 7396 implementation.
   `unknown` one, where only `*` is refused, and the delta follows the policy
   they name. A policy the type cannot be sure of falls back to whole values;
   never let one pass as no policy. Do not claim static guarantees for other
-  path strings, consistency between policies, the base a delta meets, the
-  variant it holds, parsed wire data, or complete inserted items.
+  path strings, a `keyBy` map that holds one, consistency between policies, the
+  base a delta meets, the variant it holds, parsed wire data, or complete
+  inserted items.
 - Preserve focused regression tests at semantic boundaries, and extend the
   invariant tests when a change affects a guarantee that holds across the
   library.
