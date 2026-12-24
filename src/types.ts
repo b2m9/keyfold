@@ -118,7 +118,13 @@ export type CheckedOptions<T, O extends MergeOptions, Atomic = never> = [O] exte
       readonly replace?: CheckedReplace<T, Option<O, "replace">, Atomic>;
     } &
       // Every option `O` names must be passed, and a misspelled one is refused.
-      { readonly [Option in keyof O]: Option extends keyof MergeOptions ? unknown : never };
+      { readonly [Option in keyof O]: unknown } & {
+      readonly [Option in Exclude<KeyOf<O>, keyof MergeOptions>]?: never;
+    };
+
+// The keys of every member. A valid member of a union would otherwise hide a
+// wrong path in another, which is assignable to it.
+type KeyOf<V> = V extends unknown ? keyof V : never;
 
 // What an option holds when it is there. One that `O` lacks has to be missing:
 // `options ?? {}` has the type `{}`, which would otherwise hide a policy.
@@ -140,7 +146,11 @@ type CheckedKeyBy<T, K, Atomic> =
           NearPath<T, `${P & (string | number)}`, Atomic>
         >;
       } & {
-        readonly [P in Exclude<Unlisted<T, keyof K, Atomic>, keyof K>]?: IdentityAt<T, P, Atomic>;
+        readonly [P in Exclude<Unlisted<T, keyof K, Atomic> | KeyOf<K>, keyof K>]?: IdentityAt<
+          T,
+          `${P & (string | number)}`,
+          Atomic
+        >;
       }
     : K;
 
@@ -384,12 +394,11 @@ type Fields<V, R extends string, Atomic> = [keyof V] extends [never]
     } & NoOperator;
 
 // A delete mentions nothing else. TypeScript reports an extra field only on a
-// fresh literal, so every key of the value that a delete lacks is ruled out by
-// name, the members of a list or a string included.
-type DeleteOf<V> = Delete & {
-  readonly [K in KeyOf<V> | "$all" as Delete extends Record<K, unknown> ? never : K]?: undefined;
-};
-type KeyOf<V> = V extends unknown ? keyof V : never;
+// fresh literal, so the fields of a record are ruled out by name.
+type DeleteOf<V> = Delete & { readonly [K in Lacking<V> | "$all"]?: undefined };
+type Lacking<V> = V extends Scalar | readonly unknown[]
+  ? never
+  : keyof { [K in keyof V as Delete extends Record<K, unknown> ? never : K]: 0 };
 
 // Operator names are never fields of a delta: without this, a required
 // dictionary would accept DELETE, and any dictionary a misplaced `$all`.

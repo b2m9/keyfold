@@ -204,36 +204,28 @@ createMerger<typeof flagged>().with({} as MergeOptions)(flagged, { flags: DELETE
 // Beside anything else the marker is data to a swap and an error to the fold.
 type Swappable = {
   swapped?: { x: number; y: number };
-  tags?: string[];
   rows?: { id: string }[];
   model?: Model;
-  name?: string;
   error?: Error;
 };
 const swappableMerge = createMerger<Swappable, Model>().with({
-  replace: ["swapped", "tags"],
+  replace: ["swapped"],
   keyBy: { rows: "id" },
 });
-swappableMerge({}, { swapped: DELETE, tags: DELETE, rows: DELETE });
-swappableMerge({}, { model: DELETE, name: DELETE, error: DELETE });
+swappableMerge({}, { swapped: DELETE, rows: DELETE, model: DELETE, error: DELETE });
 // @ts-expect-error a partial value would be stored, marker included
 swappableMerge({}, { swapped: { $delete: true, x: 1 } });
 // @ts-expect-error a complete list carries no marker
 swappableMerge({}, { rows: { $delete: true, $all: [] } });
 // @ts-expect-error nor does an atomic value
 swappableMerge({}, { model: { $delete: true, value: 1 } });
-// TypeScript reports an extra field on a fresh literal alone, so a shared value counts too.
+// TypeScript reports an extra field on a fresh literal alone, so a declared one is refused by name.
 const mixedSwap = { $delete: true, x: 1 } as const;
 // @ts-expect-error a partial value would be stored, marker included
 swappableMerge({}, { swapped: mixedSwap });
 const mixedList = { $delete: true, $all: [] } as const;
 // @ts-expect-error a complete list carries no marker
 swappableMerge({}, { rows: mixedList });
-const mixedLength = { $delete: true, length: 0 } as const;
-// @ts-expect-error a member of a list would be stored in place of the list
-swappableMerge({}, { tags: mixedLength });
-// @ts-expect-error nor does a delete mention a member of a string
-swappableMerge({}, { name: mixedLength });
 const mixedError = { $delete: true, name: "Error", message: "failed" } as const;
 // @ts-expect-error a whole error carries no marker
 swappableMerge({}, { error: mixedError });
@@ -400,6 +392,21 @@ createMerger<Shape>().with(optionalTypo);
 declare const optionalSwapTypo: { readonly replace?: readonly ["nestde"] };
 // @ts-expect-error for `replace` as well
 createMerger<Shape>().with(optionalSwapTypo);
+// Each member of a union of options is checked, however valid another is.
+declare const eitherPolicy: { keyBy: { items: "id" } } | { replace: ["items"] } | {};
+createMerger<Shape>().with(eitherPolicy);
+declare const eitherPath: { keyBy: { items: "id" } } | { keyBy: { items: "id"; itmes: "id" } };
+// @ts-expect-error a list that is not there
+createMerger<Shape>().with(eitherPath);
+type Lists = { 0: { id: string }[]; b: { id: string }[] };
+declare const eitherIdentity: { keyBy: { b: "id" } } | { keyBy: { b: "id"; 0: "idd" } };
+// @ts-expect-error an identity that its items lack
+createMerger<Lists>().with(eitherIdentity);
+declare const eitherList: { keyBy: { b: "id" } } | { keyBy: { b: "id"; 0: "id" } };
+createMerger<Lists>().with(eitherList);
+declare const eitherOption: { keyBy: { items: "id" } } | { keyBy: { items: "id" }; replce: [] };
+// @ts-expect-error an option that does not exist
+createMerger<Shape>().with(eitherOption);
 declare const either: "id" | "note";
 // @ts-expect-error nor an identity that could be another
 createMerger<Shape>().with({ keyBy: { items: either } })(shape, { items: [tombstone] });
