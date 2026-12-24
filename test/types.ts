@@ -579,6 +579,10 @@ createMerger<Board>().with(
   // @ts-expect-error stepping through a list needs []
   { replace: ["board.tasks.title"] },
 );
+createMerger<{ "a.b": { id: string }[] }>().with(
+  // @ts-expect-error a field name with a dot is not addressable, as a list either
+  { replace: ["a.b[]"] },
+);
 createMerger<{
   "a.b": { c: { id: string }[] };
 }>().with(

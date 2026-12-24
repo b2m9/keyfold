@@ -248,7 +248,7 @@ type NearPath<T, Path extends string, Atomic> = Path extends `${infer Head}.${in
 type SegmentsOf<V, Atomic> = V extends unknown
   ? {
       [K in keyof V]-?: K extends string | number
-        ? NameOf<K> | ([ItemOf<Present<V[K]>, Atomic>] extends [never] ? never : `${K}[]`)
+        ? NameOf<K> | ([ItemOf<Present<V[K]>, Atomic>] extends [never] ? never : `${NameOf<K>}[]`)
         : never;
     }[keyof V]
   : never;
