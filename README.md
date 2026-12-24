@@ -305,7 +305,7 @@ Every error class here extends `KeyfoldError`, so one `instanceof` check catches
 
 A differ throws `KeyfoldDiffError` when it cannot encode `next` as a delta: `next` is not a plain object, or it holds a changed value no delta can carry. That is a plain object at a keyed path or, in an object the fold interprets, a field named `$delete`, `$all` or an unsafe key that was added, removed or changed. A changed replacement that would read as a delete, `{ $delete: true }` alone, throws too. Deeper inside a replacement or an unkeyed array, all of these are data. A `next` that is not a plain object always throws; the others pass while their data is unchanged, since the delta then omits them. A differ also throws `KeyfoldDiffError` for a keyed list it reads, in `base` or `next`, that a merge would reject as a base; the message says which. Like the merger, it checks only what it reads, so a corrupt list both states share by reference passes.
 
-Report the error. If `next` is sound, replace the recipient's whole state with it instead of merging, which also repairs a corrupt `base`. If `next` is not a plain object, or holds a corrupt keyed list such as one with a duplicate identity, correct it where it is produced first. Installing a corrupt list only moves the failure to later diffs and merges that read it.
+If `next` is sound, replace the recipient's whole state with it instead of merging, which also repairs a corrupt `base`. If `next` is not a plain object or holds a corrupt keyed list, correct it where it is produced: installing it only moves the failure to later diffs and merges that read the list.
 
 ## Paths
 
@@ -317,11 +317,11 @@ Paths are dot-separated property names. `[]` means “inside each keyed item of 
 "order.items[].components[]";
 ```
 
-There are no wildcards, indices, root tokens, or escaping. Properties containing `.`, `[`, or `]` are not addressable, and neither is one named `*`: as a path segment it is reserved and throws. In a state or a delta, `*` is an ordinary field; put its parent under `replace` to swap it whole. The root is always an object merge and cannot be keyed or replaced, so wrap a top-level array in a field: `createMerger<{ items: Item[] }>()`, not `createMerger<Item[]>()`.
+There are no wildcards, indices, root tokens, or escaping. Properties containing `.`, `[`, or `]` are not addressable, and neither is one named `*`: as a path segment it is reserved and throws. In a state or a delta, `*` is an ordinary field; to swap its value whole, put its parent under `replace`. The root is always an object merge and cannot be keyed or replaced, so wrap a top-level array in a field: `createMerger<{ items: Item[] }>()`, not `createMerger<Item[]>()`.
 
 All configuration is validated when the merger is created: bad grammar, unknown options, reserved names (`$delete`, `$all`, `*` and the unsafe keys), duplicates, `[]` segments under lists that have no key, policies made unreachable by a broader `replace`, and a path that is both keyed and replaced all throw. Those checks see only the paths, never `T` or runtime data.
 
-Literal paths are also checked against `T` at compile time: each names a position of `T`, at any depth, and each identity is a required `string | number` field of every item the list can hold, `null` and `undefined` aside. Consistency between policies and anything about runtime data stay runtime checks. The type passes what it cannot judge: a path below an `unknown` or `any` field, unless a segment is `*`, an identity field typed `any`, a path without a literal type, and every path of a `keyBy` map that holds one. Items typed `unknown` or `any` are not checked either, in the options or in a delta. It also accepts a field that is a list in one variant and an object in another, which can still throw at merge.
+Literal paths are also checked against `T` at compile time: each names a position of `T`, at any depth, and each identity is a required `string | number` field of every item the list can hold, `null` and `undefined` aside. Consistency between policies and anything about runtime data stay runtime checks. The type passes what it cannot judge: a path below an `unknown` or `any` field (unless a segment is `*`), an identity field typed `any`, a path without a literal type, and every path of a `keyBy` map that holds one. Items typed `unknown` or `any` are not checked either, in the options or in a delta. It also accepts a field that is a list in one variant and an object in another, which can still throw at merge.
 
 ## Semantics
 

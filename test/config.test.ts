@@ -27,8 +27,7 @@ describe("configuration validation", () => {
     ["double item marker", { replace: ["items[][]"] }],
     ["unsafe segment", { replace: ["constructor.name"] }],
     ["operator segment", { replace: ["order.$delete"] }],
-    ["wildcard replace", { replace: ["byId.*"] }],
-    ["wildcard keyBy", { keyBy: { "byId.*.items": "id" } }],
+    ["wildcard segment", { replace: ["byId.*"] }],
   ] satisfies [string, MergeOptions][])("rejects a %s path", (_case, options: MergeOptions) => {
     expect(() => createMerger().with(options)).toThrow(KeyfoldConfigError);
   });

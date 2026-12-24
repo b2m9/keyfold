@@ -253,10 +253,10 @@ type NearPath<T, Path extends string, Atomic> = Path extends `${infer Head}.${in
 // would let any name through.
 type SegmentsOf<V, Atomic> = V extends unknown
   ? {
-      [K in Exclude<NamedField<V>, "*">]:
-        | K
-        | ([ItemOf<FieldNamed<V, K>, Atomic>] extends [never] ? never : `${K}[]`);
-    }[Exclude<NamedField<V>, "*">]
+      [K in NamedField<V>]: K extends "*"
+        ? never
+        : K | ([ItemOf<FieldNamed<V, K>, Atomic>] extends [never] ? never : `${K}[]`);
+    }[NamedField<V>]
   : never;
 
 /** A field as a path spells it; the grammar has no escaping, and reserved names are never policy. */

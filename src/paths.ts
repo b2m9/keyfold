@@ -144,7 +144,7 @@ function parsePath(path: string, source: "keyBy" | "replace"): string[] {
     if (isReservedKey(property)) {
       throw new KeyfoldConfigError(`path '${path}' contains reserved property '${property}'`);
     }
-    // Held back for a wildcard: read as a field name, it would change meaning later.
+    // It reads as a wildcard, so taking it as a field name would hide a mistake.
     if (property === "*") {
       throw new KeyfoldConfigError(`path '${path}' contains '*', but paths have no wildcards`);
     }

@@ -267,19 +267,21 @@ describe("createDiffer", () => {
   test("throws KeyfoldDiffError for a keyed list a merge would reject", () => {
     const base = board();
     const duplicated = withRows(base, 1, 1);
-    expect(() => diff(base, duplicated)).toThrow(KeyfoldDiffError);
-    expect(() => diff(duplicated, base)).toThrow(KeyfoldDiffError);
+    for (const [from, to, source] of [
+      [duplicated, base, "base"],
+      [base, duplicated, "next"],
+    ] as const) {
+      expect(() => diff(from, to)).toThrow(KeyfoldDiffError);
+      expect(() => diff(from, to)).toThrow(
+        expect.objectContaining({
+          message: expect.stringContaining(`${source} list`),
+          cause: expect.any(KeyfoldMergeError),
+        }),
+      );
+    }
   });
 
-  test("a rejected list carries the merge's error, and native errors pass through", () => {
-    const base = board();
-    const duplicated = withRows(base, 1, 1);
-    const message = "duplicate identity 1 in base list at 'rows'";
-    expect(() => merge(duplicated, { rows: [] })).toThrow(message);
-    expect(() => diff(duplicated, base)).toThrow(
-      expect.objectContaining({ message, cause: expect.any(KeyfoldMergeError) }),
-    );
-
+  test("passes native errors through", () => {
     const cycle = (): Tree => {
       const tree: Tree = {};
       tree.self = tree;

@@ -831,7 +831,7 @@ const mistyped = { keyBy: { "board.tasks": "id", "board.taks": "id" } } as const
 // @ts-expect-error a typo next to a valid path
 createMerger<Board>().with(mistyped);
 
-// `*` is held back for a wildcard, so no path may use it, even where any other name passes.
+// `*` is reserved, so no path may use it, even where any other name passes.
 type Starred = {
   "*": { rows: { id: string }[] };
   byId: Record<string, { rows: { id: string }[] }>;
