@@ -1,0 +1,14 @@
+{
+  // What a dependent sees: the built package, imported by its own name, and the
+  // declarations the compiler writes for code that exports mergers and differs.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "declarationMap": false,
+    "skipLibCheck": false,
+    "rootDir": "lib",
+    "outDir": "out"
+  },
+  "include": ["lib"]
+}

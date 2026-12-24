@@ -33,8 +33,8 @@ test("folds like the model over a sequence of deltas", () => {
   fc.assert(
     fc.property(fuzzCase, ({ policy, state, steps }) => {
       const options = mergeOptions(policy);
-      const merge = createMerger<Tree>(options);
-      const diff = createDiffer<Tree>(options);
+      const merge = createMerger<Tree>().with(options);
+      const diff = createDiffer<Tree>().with(options);
       const model = createModel(options);
       // Every input stays frozen, so a write by the fold throws, including a
       // partial write before a rejection, and earlier states stay checked.
@@ -89,7 +89,7 @@ test("folds like the model over a sequence of deltas", () => {
 // The model may read no more of a delta than the library, or the two disagree
 // on data the fold leaves alone.
 test.each([
-  ["library", createMerger<Tree>],
+  ["library", createMerger<Tree>().with],
   ["model", createModel],
 ])("the %s reads a replacement only until it is no delete", (_name, create) => {
   const unread = () => {

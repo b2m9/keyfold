@@ -27,11 +27,11 @@ interface Board {
 
 type Tree = Record<PropertyKey, unknown>;
 
-const options = { keyBy: { rows: "id" }, replace: ["blob"] } satisfies MergeOptions;
-const swap = { keyBy: { rows: "id" }, replace: ["rows[]"] } satisfies MergeOptions;
+const options = { keyBy: { rows: "id" }, replace: ["blob"] } as const;
+const swap = { keyBy: { rows: "id" }, replace: ["rows[]"] } as const;
 
-const diff = createDiffer<Board>(options);
-const merge = createMerger<Board>(options);
+const diff = createDiffer<Board>().with(options);
+const merge = createMerger<Board>().with(options);
 
 const decode = <T>(delta: T): T => JSON.parse(JSON.stringify(delta)) as T;
 
@@ -110,12 +110,12 @@ describe("createDiffer", () => {
     const kept = base.rows.flatMap(({ id }) => (id === 10 || id === 20 ? [] : [id]));
     const next = withRows(base, ...kept.map((id) => (id === 5 ? updated : id)), inserted);
 
-    for (const listOptions of [options, swap]) {
-      const delta = createDiffer<Board>(listOptions)(base, next);
+    for (const listOptions of [options, swap] as MergeOptions[]) {
+      const delta = createDiffer<Board>().with(listOptions)(base, next);
       expect(delta).toEqual({
         rows: [updated, inserted, { id: 10, $delete: true }, { id: 20, $delete: true }],
       });
-      const result = createMerger<Board>(listOptions)(base, decode(delta));
+      const result = createMerger<Board>().with(listOptions)(base, decode(delta));
       expect(result).toEqual(next);
       for (const row of result.rows) {
         if (row.id !== 5 && row.id !== 41) expect(row).toBe(base.rows[row.id - 1]);
@@ -157,7 +157,7 @@ describe("createDiffer", () => {
   });
 
   test("a removal is priced at the UTF-8 size of its identities in JSON", () => {
-    const differ = createDiffer<{ rows: { id: string }[] }>({ keyBy: { rows: "id" } });
+    const differ = createDiffer<{ rows: { id: string }[] }>().with({ keyBy: { rows: "id" } });
     const survivors = Array.from({ length: 24 }, (_, i) => ({
       id: `s${String(i).padStart(2, "0")}`,
     }));
@@ -171,12 +171,12 @@ describe("createDiffer", () => {
   });
 
   test("bare identities keep unchanged items by reference through JSON, under item swap too", () => {
-    for (const listOptions of [options, swap]) {
+    for (const listOptions of [options, swap] as MergeOptions[]) {
       const base = board();
       const next = withRows(base, 2, { id: 1, title: "A2" }, { id: 3, title: "C" });
-      const result = createMerger<Board>(listOptions)(
+      const result = createMerger<Board>().with(listOptions)(
         base,
-        decode(createDiffer<Board>(listOptions)(base, next)),
+        decode(createDiffer<Board>().with(listOptions)(base, next)),
       );
       expect(result).toEqual(next);
       expect(result.rows[0]).toBe(base.rows[1]);
@@ -188,11 +188,11 @@ describe("createDiffer", () => {
     const changed: Row = { id: 2, title: "B2" };
     const next = withRows(base, 1, changed);
 
-    const delta = createDiffer<Board>(swap)(base, next);
-    expect(delta.rows).toEqual([changed]);
-    expect((delta.rows as Row[])[0]).toBe(changed);
+    const delta = createDiffer<Board>().with(swap)(base, next);
+    expect(delta).toEqual({ rows: [changed] });
+    expect((delta as unknown as Board).rows[0]).toBe(changed);
 
-    const result = createMerger<Board>(swap)(base, delta);
+    const result = createMerger<Board>().with(swap)(base, delta);
     expect(result.rows[0]).toBe(base.rows[0]);
     expect(result.rows[1]).toBe(changed);
   });
@@ -204,13 +204,13 @@ describe("createDiffer", () => {
     const next = { ...base, tags: ["a", "b"], blob: { raw: [1, 2] } };
     const delta = diff(base, next);
     expect(delta).toEqual({ tags: next.tags, blob: next.blob });
-    expect(delta.tags).toBe(next.tags);
-    expect(delta.blob).toBe(next.blob);
+    expect((delta as unknown as Board).tags).toBe(next.tags);
+    expect((delta as unknown as Board).blob).toBe(next.blob);
   });
 
   test("empty containers materialize over absent and wrong-shaped values", () => {
-    const diffTree = createDiffer<Tree>(options);
-    const mergeTree = createMerger<Tree>(options);
+    const diffTree = createDiffer<Tree>().with(options);
+    const mergeTree = createMerger<Tree>().with(options);
     const next = { settings: {}, rows: [] };
 
     for (const base of [{}, { settings: 5, rows: "none" }]) {
@@ -227,7 +227,7 @@ describe("createDiffer", () => {
   });
 
   test("throws KeyfoldDiffError for a change no delta can carry", () => {
-    const diffTree = createDiffer<Tree>(options);
+    const diffTree = createDiffer<Tree>().with(options);
     const unencodable: [typeof diffTree, Tree, unknown][] = [
       [diffTree, {}, null],
       [diffTree, {}, []],
@@ -246,7 +246,7 @@ describe("createDiffer", () => {
   });
 
   test("omits unchanged values that a delta could not carry", () => {
-    const diffTree = createDiffer<Tree>(options);
+    const diffTree = createDiffer<Tree>().with(options);
     expect(diffTree({ t: { $delete: 1 }, z: 1 }, { t: { $delete: 1 }, z: 2 })).toEqual({ z: 2 });
     expect(diffTree({ rows: { q: 1 }, z: 1 }, { rows: { q: 1 }, z: 2 })).toEqual({ z: 2 });
     expect(
@@ -260,8 +260,8 @@ describe("createDiffer", () => {
   test("a delete inside an unkeyed array or a replacement round-trips as data", () => {
     const base: Tree = { tags: ["a"], blob: { raw: [1] } };
     const next: Tree = { tags: [DELETE], blob: { raw: DELETE, $delete: "x" } };
-    const delta = decode(createDiffer<Tree>(options)(base, next));
-    expect(createMerger<Tree>(options)(base, delta)).toEqual(next);
+    const delta = decode(createDiffer<Tree>().with(options)(base, next));
+    expect(createMerger<Tree>().with(options)(base, delta)).toEqual(next);
   });
 
   test("throws KeyfoldMergeError for a keyed list a merge would reject", () => {
@@ -286,7 +286,7 @@ describe("createDiffer", () => {
         throw new Error("read a shared value");
       },
     };
-    const diffTree = createDiffer<Tree>(options);
+    const diffTree = createDiffer<Tree>().with(options);
     expect(diffTree({ trap, x: 1 }, { trap, x: 2 })).toEqual({ x: 2 });
 
     const shared = Object.defineProperty({ id: 1 }, "title", {
@@ -327,8 +327,8 @@ describe("createDiffer", () => {
   });
 
   test("-0 and Infinity round-trip in memory but lie outside the JSON domain", () => {
-    const diffTree = createDiffer<Tree>(options);
-    const mergeTree = createMerger<Tree>(options);
+    const diffTree = createDiffer<Tree>().with(options);
+    const mergeTree = createMerger<Tree>().with(options);
     const base = { zero: 0, limit: 1 };
     const next = { zero: -0, limit: Infinity };
 

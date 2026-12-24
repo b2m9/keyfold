@@ -1,9 +1,10 @@
+import { configurable } from "./configure.js";
 import { KeyfoldMergeError } from "./errors.js";
 import { copyPlainObject, enumerableOwnKeys, isPlainObject, mentionedValue } from "./objects.js";
 import { isOperatorKey, isTombstone } from "./operators.js";
-import { compileOptions, fieldPath, ITEM, type PolicyNode } from "./paths.js";
+import { fieldPath, ITEM, type PolicyNode } from "./paths.js";
 import { reconcile, reconcileAll } from "./reconcile.js";
-import type { Delta, MergeOptions } from "./types.js";
+import type { PlainMerger } from "./types.js";
 
 /**
  * Reported by the object fold when the delta spelled no field it interprets.
@@ -26,31 +27,20 @@ const UNMENTIONED = Symbol("unmentioned");
  * and so does a malformed or misplaced `$delete` or `$all` in an object the
  * fold interprets.
  *
- * Options whose static type carries `keyBy` admit `{ $all: [...] }` complete
- * lists in the delta type. Declare them with `satisfies MergeOptions` or
- * `satisfies CheckedMergeOptions<State>` rather than an annotation, which
- * makes `keyBy` optional.
+ * `createMerger<State>()` merges without options, and
+ * `createMerger<State>().with(options)` with them. They come in a second call
+ * because TypeScript infers either all type arguments of a call or none, and
+ * the delta type needs the options' own.
  */
-export function createMerger<T, Atomic = never>(
-  options: MergeOptions & { readonly keyBy: NonNullable<MergeOptions["keyBy"]> },
-): (base: T, delta: Delta<T, Atomic> | Delta<T, Atomic, true>) => T;
-/** Without a static `keyBy`, the delta type admits no complete lists. */
-export function createMerger<T, Atomic = never>(
-  options?: MergeOptions,
-): (base: T, delta: Delta<T, Atomic>) => T;
-export function createMerger<T, Atomic = never>(
-  options: MergeOptions = {},
-): (base: T, delta: Delta<T, Atomic, true>) => T {
-  const root = compileOptions(options);
-
-  return (base, delta) => {
+export function createMerger<T, Atomic = never>(): PlainMerger<T, Atomic> {
+  return configurable(arguments, (policy) => (base: T, delta: unknown) => {
     // The top level is not a field: replace or operator semantics here would
     // make the delta the entire new state, so it is always an object merge.
     if (!isPlainObject(delta)) {
       throw new KeyfoldMergeError("delta must be a plain object");
     }
-    return fold(base, delta, root, "") as T;
-  };
+    return fold(base, delta, policy, "") as T;
+  }) as PlainMerger<T, Atomic>;
 }
 
 function fold(

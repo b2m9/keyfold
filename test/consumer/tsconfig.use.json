@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "declaration": false, "declarationMap": false, "skipLibCheck": false },
+  "include": ["use.ts"]
+}

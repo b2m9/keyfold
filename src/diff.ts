@@ -1,9 +1,10 @@
+import { configurable } from "./configure.js";
 import { KeyfoldDiffError } from "./errors.js";
 import { enumerableOwnKeys, isEnumerable, isPlainObject } from "./objects.js";
 import { DELETE, isReservedKey, isTombstone } from "./operators.js";
-import { compileOptions, fieldPath, ITEM, type PolicyNode } from "./paths.js";
+import { fieldPath, ITEM, type PolicyNode } from "./paths.js";
 import { indexList } from "./reconcile.js";
-import type { Delta, MergeOptions } from "./types.js";
+import type { PlainDiffer } from "./types.js";
 
 type Fields = Record<PropertyKey, unknown>;
 
@@ -24,29 +25,18 @@ type Fields = Record<PropertyKey, unknown>;
  * Throws `KeyfoldDiffError` when no delta can express `next`, and
  * `KeyfoldMergeError` for a keyed list a merge would reject as a base.
  *
- * Only options whose static type rules out `keyBy` return `Delta<T, Atomic>`;
- * any other options may emit complete lists.
+ * `createDiffer<State>()` diffs without options, and
+ * `createDiffer<State>().with(options)` with them, for a merger with the same ones.
  */
-export function createDiffer<T, Atomic = never>(
-  options?: MergeOptions & { readonly keyBy?: undefined },
-): (base: T, next: T) => Delta<T, Atomic>;
-/** Options that may carry `keyBy` may emit complete lists. */
-export function createDiffer<T, Atomic = never>(
-  options?: MergeOptions,
-): (base: T, next: T) => Delta<T, Atomic, true>;
-export function createDiffer<T, Atomic = never>(
-  options: MergeOptions = {},
-): (base: T, next: T) => Delta<T, Atomic, true> {
-  const root = compileOptions(options);
-
-  return (base, next) => {
+export function createDiffer<T, Atomic = never>(): PlainDiffer<T, Atomic> {
+  return configurable(arguments, (policy) => (base: T, next: T): unknown => {
     // A delta's top level is always an object merge, so only a plain object
     // can be its target.
     if (!isPlainObject(next)) {
       throw new KeyfoldDiffError("next must be a plain object");
     }
-    return (diff(base, next, root, "") ?? {}) as Delta<T, Atomic, true>;
-  };
+    return diff(base, next, policy, "") ?? {};
+  }) as PlainDiffer<T, Atomic>;
 }
 
 /** The delta for one position, or undefined when it needs no mention. */

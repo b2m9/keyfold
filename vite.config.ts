@@ -14,6 +14,8 @@ export default defineConfig({
   lint: {
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
     rules: { "vite-plus/prefer-vite-plus-imports": "error" },
+    // It imports the built package, which a fresh checkout does not have.
+    ignorePatterns: ["test/consumer"],
     options: { typeAware: true, typeCheck: true },
   },
   fmt: {},

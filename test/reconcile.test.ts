@@ -39,7 +39,7 @@ function state(): State {
   };
 }
 
-const merge = createMerger<State>({
+const merge = createMerger<State>().with({
   keyBy: { items: "id", "items[].components": "sku" },
 });
 
@@ -60,7 +60,7 @@ describe("keyed-list reconciliation", () => {
   });
 
   test("matches string and numeric ids strictly while accepting 0 and empty string", () => {
-    const mergeIds = createMerger<{ items: Array<{ id: string | number; value: number }> }>({
+    const mergeIds = createMerger<{ items: Array<{ id: string | number; value: number }> }>().with({
       keyBy: { items: "id" },
     });
     const base = {
@@ -90,7 +90,7 @@ describe("keyed-list reconciliation", () => {
   });
 
   test("keeps the base when a JSON-decoded delta restates zero, fractional, and string ids", () => {
-    const mergeIds = createMerger<{ items: Array<{ id: string | number; value: number }> }>({
+    const mergeIds = createMerger<{ items: Array<{ id: string | number; value: number }> }>().with({
       keyBy: { items: "id" },
     });
     const base = {
@@ -159,7 +159,7 @@ describe("keyed-list reconciliation", () => {
   });
 
   test("preserves explicit empty containers in inserted items", () => {
-    const mergeUnknown = createMerger<Record<string, unknown>>({
+    const mergeUnknown = createMerger<Record<string, unknown>>().with({
       keyBy: { items: "id", "items[].components": "sku" },
     });
     const next = mergeUnknown({ items: [] }, {
@@ -173,7 +173,7 @@ describe("keyed-list reconciliation", () => {
     // An inserted item is folded onto nothing, so deleting a field that was
     // never there leaves no container behind. Only the empty container the
     // caller actually spelled survives.
-    const mergeUnknown = createMerger<Record<string, unknown>>({
+    const mergeUnknown = createMerger<Record<string, unknown>>().with({
       keyBy: { items: "id", "items[].components": "sku" },
     });
     const next = mergeUnknown({ items: [] }, {
@@ -193,7 +193,7 @@ describe("keyed-list reconciliation", () => {
   test("a keyed path takes a list, { $all }, or a wholesale value", () => {
     // The object position at a keyed path is the complete-list operator, so
     // any other plain object is a mistyped one, not data to merge.
-    const mergeUnknown = createMerger<Record<string, unknown>>({ keyBy: { items: "id" } });
+    const mergeUnknown = createMerger<Record<string, unknown>>().with({ keyBy: { items: "id" } });
     const base = { items: [{ id: "a" }] };
 
     expect(() =>
@@ -208,7 +208,7 @@ describe("keyed-list reconciliation", () => {
   });
 
   test("reconciles a keyed delta against an empty list after a type mismatch", () => {
-    const mergeUnknown = createMerger<Record<string, unknown>>({ keyBy: { items: "id" } });
+    const mergeUnknown = createMerger<Record<string, unknown>>().with({ keyBy: { items: "id" } });
     const next = mergeUnknown({ items: "wrong shape" }, {
       items: [
         { id: "a", value: 1 },
@@ -262,7 +262,7 @@ describe("complete lists", () => {
     cards: Card[];
     meta: { name: string };
   }
-  const mergeBoard = createMerger<Board>({ keyBy: { cards: "id" } });
+  const mergeBoard = createMerger<Board>().with({ keyBy: { cards: "id" } });
   const board = (): Board => ({
     cards: [
       { id: 1, title: "A" },
@@ -303,7 +303,7 @@ describe("complete lists", () => {
   });
 
   test("clears an existing list and materializes a missing one", () => {
-    const mergeUnknown = createMerger<Record<string, unknown>>({ keyBy: { items: "id" } });
+    const mergeUnknown = createMerger<Record<string, unknown>>().with({ keyBy: { items: "id" } });
     const clear = { items: { $all: [] } } as Delta<Record<string, unknown>>;
 
     expect(mergeBoard(board(), { cards: { $all: [] } }).cards).toEqual([]);
@@ -344,7 +344,10 @@ describe("complete lists", () => {
   });
 
   test("keeps bare items and swaps object entries verbatim under item replacement", () => {
-    const replaceItems = createMerger<State>({ keyBy: { items: "id" }, replace: ["items[]"] });
+    const replaceItems = createMerger<State>().with({
+      keyBy: { items: "id" },
+      replace: ["items[]"],
+    });
     const base = state();
     const swapped = { id: "a", sku: "SWAPPED", quantity: 0 };
     const next = replaceItems(base, { items: { $all: ["b", swapped] } });
@@ -412,7 +415,7 @@ describe("complete lists", () => {
   });
 
   test("throws at an unkeyed path, and is data inside a replacement", () => {
-    const mergeUnknown = createMerger<Record<string, unknown>>({ replace: ["blob"] });
+    const mergeUnknown = createMerger<Record<string, unknown>>().with({ replace: ["blob"] });
     const base = { list: [1], blob: [2] };
     const blob = { $all: [] };
 
@@ -422,17 +425,16 @@ describe("complete lists", () => {
 });
 
 describe("item replacement", () => {
-  const replaceItems = createMerger<State>({
-    keyBy: { items: "id" },
-    replace: ["items[]"],
-  });
+  const itemSwap = { keyBy: { items: "id" }, replace: ["items[]"] } as const;
+  type ItemSwap = Delta<State, typeof itemSwap>;
+  const replaceItems = createMerger<State>().with(itemSwap);
 
   test("swaps matched items, preserves unmentioned items, and copies inserts verbatim", () => {
     const base = state();
     const inserted = { id: "c", sku: "NEW", quantity: 1 };
     const next = replaceItems(base, {
       items: [{ id: "b", quantity: 9 }, inserted],
-    });
+    } as unknown as ItemSwap);
 
     expect(next.items[0]).toBe(base.items[0]);
     expect(next.items[1]).toEqual({ id: "b", quantity: 9 });
@@ -454,7 +456,7 @@ describe("item replacement", () => {
   test("preserves DELETE as inert data inside a verbatim insert (documented UB)", () => {
     const next = replaceItems(state(), {
       items: [{ id: "c", sku: "NEW", quantity: 1, note: DELETE }],
-    });
+    } as unknown as ItemSwap);
 
     expect(next.items.at(-1)?.note).toBe(DELETE);
   });
@@ -467,13 +469,13 @@ describe("item replacement", () => {
     // Replacement is verbatim only once reconciliation has settled which item
     // it applies to, so identity, uniqueness and tombstone syntax are checked
     // first and no item can bypass them by being replaced.
-    expect(() => replaceItems(state(), { items } as unknown as Delta<State>)).toThrow(
+    expect(() => replaceItems(state(), { items } as unknown as ItemSwap)).toThrow(
       KeyfoldMergeError,
     );
   });
 
   test("still honours a tombstone rather than swapping it in", () => {
-    const next = replaceItems(state(), { items: [{ id: "a", $delete: true }] } as Delta<State>);
+    const next = replaceItems(state(), { items: [{ id: "a", $delete: true }] });
 
     expect(next.items).toEqual([{ id: "b", sku: "GADGET", quantity: 3 }]);
   });
@@ -573,7 +575,7 @@ describe("ambiguity and failure safety", () => {
     ["an undefined field", { items: undefined }],
     ["a wrong-shaped field", { items: "wrong shape" }],
   ])("preserves %s when a tombstone finds nothing to delete", (_case, base) => {
-    const mergeUnknown = createMerger<Record<string, unknown>>({ keyBy: { items: "id" } });
+    const mergeUnknown = createMerger<Record<string, unknown>>().with({ keyBy: { items: "id" } });
     const items = [{ id: "missing", $delete: true }];
 
     expect(mergeUnknown(base, { items } as Delta<Record<string, unknown>>)).toBe(base);
@@ -584,7 +586,7 @@ describe("ambiguity and failure safety", () => {
     ["an undefined field", { items: undefined }],
     ["a wrong-shaped field", { items: "wrong shape" }],
   ])("materializes an explicitly empty keyed list over %s", (_case, base) => {
-    const mergeUnknown = createMerger<Record<string, unknown>>({ keyBy: { items: "id" } });
+    const mergeUnknown = createMerger<Record<string, unknown>>().with({ keyBy: { items: "id" } });
 
     expect(mergeUnknown(base, { items: [] } as Delta<Record<string, unknown>>)).toEqual({
       items: [],
@@ -600,7 +602,7 @@ describe("ambiguity and failure safety", () => {
   });
 
   test("materializes an absent keyed list for a real insert", () => {
-    const mergeUnknown = createMerger<Record<string, unknown>>({ keyBy: { items: "id" } });
+    const mergeUnknown = createMerger<Record<string, unknown>>().with({ keyBy: { items: "id" } });
     const base = {};
     const delta = { items: [{ id: "a", value: 1 }] } as Delta<Record<string, unknown>>;
 

@@ -15,6 +15,8 @@ ESM-only, Node >=22. The project uses Vite+ (`vp`) with pnpm. Run
 `vp test run` while iterating and `vp run check` before handing off; the full
 check verifies formatting, lints, type-checks, tests, builds, and validates the
 published package and types.
+The types support TypeScript 5.4 and later: CI compiles the type tests, and the
+declarations a dependent emits from `test/consumer`, with each major's compiler.
 The fuzz properties run `FUZZ_RUNS` cases each (2000 by default); a campaign is
 `FUZZ_RUNS=1000000 vp test run --testTimeout=0`, and a reported failure replays
 with the same `FUZZ_RUNS` plus `FUZZ_SEED=<seed>`.
@@ -106,14 +108,12 @@ or RFC 7396 implementation.
 - Prefer removing code to adding it. A new option, operator, path feature, or
   public export must earn its maintenance cost.
 - Compose behavior from `keyBy` and `replace` before adding a new primitive.
-- Keep runtime behavior and `Delta<T>` honest about their different limits.
-  Paths written in a `CheckedMergeOptions<State>` literal are checked for
-  existence and shape where the state names its fields; outside open
-  positions, paths into dictionary entries are rejected, and open positions
-  only ever open their own subtree.
-  Do not claim static guarantees for other path strings, consistency between
-  policies, keyed-array policy in `Delta`, parsed wire data, or complete
-  inserted items.
+- Keep runtime behavior and `Delta<T, O>` honest about their different limits.
+  Literal paths are checked against the state, and the delta follows the policy
+  they name. A policy the type cannot be sure of falls back to whole values;
+  never let one pass as no policy. Do not claim static guarantees for other path
+  strings, consistency between policies, the base a delta meets, the variant it
+  holds, parsed wire data, or complete inserted items.
 - Preserve focused regression tests at semantic boundaries, and extend the
   invariant tests when a change affects a guarantee that holds across the
   library.

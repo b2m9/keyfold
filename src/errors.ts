@@ -1,4 +1,7 @@
-/** Thrown by `createMerger` or `createDiffer` when options are malformed or contradictory. */
+/**
+ * Thrown by `with` when options are malformed or contradictory, and by
+ * `createMerger` or `createDiffer` when they are passed any argument.
+ */
 export class KeyfoldConfigError extends Error {
   override readonly name = "KeyfoldConfigError";
 }
