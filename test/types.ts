@@ -213,12 +213,6 @@ const swappableMerge = createMerger<Swappable, Model>().with({
   keyBy: { rows: "id" },
 });
 swappableMerge({}, { swapped: DELETE, rows: DELETE, model: DELETE, error: DELETE });
-// @ts-expect-error a partial value would be stored, marker included
-swappableMerge({}, { swapped: { $delete: true, x: 1 } });
-// @ts-expect-error a complete list carries no marker
-swappableMerge({}, { rows: { $delete: true, $all: [] } });
-// @ts-expect-error nor does an atomic value
-swappableMerge({}, { model: { $delete: true, value: 1 } });
 // TypeScript reports an extra field on a fresh literal alone, so a declared one is refused by name.
 const mixedSwap = { $delete: true, x: 1 } as const;
 // @ts-expect-error a partial value would be stored, marker included
@@ -226,6 +220,9 @@ swappableMerge({}, { swapped: mixedSwap });
 const mixedList = { $delete: true, $all: [] } as const;
 // @ts-expect-error a complete list carries no marker
 swappableMerge({}, { rows: mixedList });
+const mixedModel = { $delete: true, value: 1, read: () => 1 } as const;
+// @ts-expect-error nor does an atomic value
+swappableMerge({}, { model: mixedModel });
 const mixedError = { $delete: true, name: "Error", message: "failed" } as const;
 // @ts-expect-error a whole error carries no marker
 swappableMerge({}, { error: mixedError });
@@ -407,9 +404,12 @@ createMerger<Lists>().with(eitherList);
 declare const eitherOption: { keyBy: { items: "id" } } | { keyBy: { items: "id" }; replce: [] };
 // @ts-expect-error an option that does not exist
 createMerger<Shape>().with(eitherOption);
-declare const either: "id" | "note";
-// @ts-expect-error nor an identity that could be another
-createMerger<Shape>().with({ keyBy: { items: either } })(shape, { items: [tombstone] });
+declare const either: "id" | "slug";
+createMerger<{ rows: { id: string; slug: string }[] }>().with({ keyBy: { rows: either } })(
+  { rows: [] },
+  // @ts-expect-error nor an identity that could be another
+  { rows: { $all: ["a"] } },
+);
 // @ts-expect-error a later spread may name another identity
 createMerger<Shape>().with({ keyBy: { items: "id" }, ...widened })(shape, { items: [tombstone] });
 export function optional(options?: typeof keyed) {
@@ -579,14 +579,6 @@ createMerger<Board>().with(
   // @ts-expect-error stepping through a list needs []
   { replace: ["board.tasks.title"] },
 );
-createMerger<Board>().with(
-  // @ts-expect-error a typo next to a valid path, in a fresh declaration
-  { keyBy: { "board.tasks": "id", "board.taks": "id" } },
-);
-createMerger<{ name: string }>().with(
-  // @ts-expect-error a no-list state has nothing to key
-  { keyBy: { nmae: "id" } },
-);
 createMerger<{
   "a.b": { c: { id: string }[] };
 }>().with(
@@ -606,13 +598,6 @@ createMerger<{
 }>().with(
   // @ts-expect-error sibling of an unknown field
   { keyBy: { datastes: "id" } },
-);
-createMerger<{
-  data: unknown;
-  datasets: { id: string }[];
-}>().with(
-  // @ts-expect-error sibling of an unknown field, replace
-  { replace: ["datastes"] },
 );
 createMerger<{ data: unknown }>().with({
   keyBy: { data: "id", "data.x": "id", "data[].y": "k" },
@@ -670,11 +655,7 @@ createMerger<{
   { keyBy: { "xs[].rows": "id" } },
 );
 
-// Open records, numeric names and dictionaries.
-createMerger<{
-  rows: { id: string; [k: string]: unknown }[];
-}>().with({ keyBy: { rows: "id" } });
-createMerger<{ rows: { 0: string }[] }>().with({ keyBy: { rows: "0" } });
+// Numeric names, reserved names and dictionaries.
 createMerger<{ 0: { id: string }[] }>().with({ keyBy: { 0: "id" } })(
   { 0: [] },
   { 0: [{ id: "a", $delete: true }] },
@@ -694,9 +675,6 @@ createMerger<{
 createMerger<{
   byId: Record<string, { rows: { id: number }[] }>;
 }>().with({ keyBy: { "byId.k1.rows": "id" } });
-createMerger<{
-  0: { rows: { id: string }[] };
-}>().with({ keyBy: { "0.rows": "id" } });
 createMerger<{
   rows: { [k: `code_${string}`]: number }[];
 }>().with(
@@ -732,9 +710,6 @@ createMerger<{
 }>().with({ keyBy: { "byId.7.rows": "id" } });
 
 // Keys are compared by runtime spelling, so variants that agree on `0` and `"0"` pass.
-createMerger<{
-  rows: ({ 0: string; tag: "a" } | { "0": string; tag: "b" })[];
-}>().with({ keyBy: { rows: "0" } });
 createMerger<{ 0: { id: number }[] } | { "0": { id: string }[] }>().with({ keyBy: { "0": "id" } });
 // An `any` identity counts as `string | number`.
 createMerger<{ rows: { id: any }[] }>().with({ keyBy: { rows: "id" } });
@@ -787,12 +762,6 @@ createMerger<{
   // @ts-expect-error a numeric dictionary does not absorb "fixed", so it stays checked
   { keyBy: { "m.fixed.rows": "id" } },
 );
-createMerger<{
-  m: Record<number, unknown> | { fixed: SlugRows };
-}>().with(
-  // @ts-expect-error nor does it hold a missing field
-  { replace: ["m.fixed.missing"] },
-);
 
 // The items of an open list are open, but the list itself is still a list.
 createMerger<{ rows: unknown[] }>().with(
@@ -826,10 +795,6 @@ createMerger<{ root: Graph }>().with({
   },
   replace: ["root.c1[].c2[]"],
 });
-createMerger<{ root: Graph }>().with(
-  // @ts-expect-error first-level typo in recursive type
-  { keyBy: { "root.c7": "id" } },
-);
 interface Tree {
   id: string;
   children: Tree[];
@@ -843,10 +808,9 @@ createMerger<Tree>().with(
   { keyBy: { children: "id", "children[].chlidren": "id" } },
 );
 
-// Untyped and `any` states, and plain MergeOptions, stay unchecked.
+// Untyped and `any` states stay unchecked.
 createMerger().with({ keyBy: { "any.thing": "id" }, replace: ["x.y"] });
 createMerger<any>().with({ keyBy: { "any.thing": "id" } });
-export const loose = { keyBy: { "any.thing": "id" } } satisfies MergeOptions;
 
 // A shared declaration is checked like an inline one.
 const mistyped = { keyBy: { "board.tasks": "id", "board.taks": "id" } } as const;

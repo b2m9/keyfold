@@ -26,20 +26,17 @@ export interface MergeOptions {
  * `replace` path and an `Atomic` value are sent whole. `DELETE` is limited to
  * optional fields, since deleting a required one would make `T` untrue.
  *
- * A delta patches one variant of a union, and which one the base holds stays
- * unchecked, as does the member of a union of list types that a patch list lands
- * on. Put a union that switches variants under `replace`: its delta is then the
- * whole new variant.
- *
  * Where the policy is unknown, as with a `MergeOptions` annotation, or names one
  * entry of a dictionary, each value it could reach is sent whole.
  *
  * It cannot know the base: a partial value folded onto an absent item, entry
- * or record leaves it incomplete.
+ * or record leaves it incomplete, and which variant of a union it lands on stays
+ * unchecked. Put a union that switches variants under `replace`, which takes the
+ * new variant whole.
  */
 export type Delta<T, O extends MergeOptions = {}, Atomic = never> = unknown extends T
   ? T
-  : ObjectDelta<Mergeable<T, Atomic>, Rules<O>, Atomic>;
+  : Fields<Mergeable<T, Atomic>, Rules<O>, Atomic>;
 
 /**
  * The delta a differ returns, for a merger with the same state and options
@@ -60,12 +57,11 @@ export declare class GeneratedDelta<T, O extends MergeOptions = {}> {
 declare const state: unique symbol;
 declare const policy: unique symbol;
 
-// Every option is spelled out, since `{}` and `MergeOptions` are assignable to
-// each other yet are different policies, and `keyof` tells `keyBy: {}` from a
-// record of unknown paths the same way. A missing option is `[]`, which no pair
-// is assignable to even without strict null checks. The `-?` over `keyof O` makes
-// TypeScript compare this result: it would otherwise take two mergers or differs
-// for one type once their options are assignable.
+// `{}` and `MergeOptions` are assignable to each other yet are different
+// policies, so every option is spelled out, and `keyof` tells `keyBy: {}` from a
+// record of unknown paths. A missing option is `[]`, which no pair is assignable
+// to even without strict null checks. The `-?` over `keyof O` makes TypeScript
+// compare this result rather than the options themselves.
 type Policy<O> = O extends unknown
   ? {
       readonly [Option in keyof MergeOptions | keyof O]-?: Option extends keyof O
@@ -134,21 +130,21 @@ type Option<O, Name extends keyof MergeOptions> = O extends MergeOptions
     : never
   : never;
 
-// Walks each written path instead of enumerating every path of `T`, so its cost
-// follows the policy, and a recursive state needs no depth limit. Paths near a
-// misspelled one join the keys, which is what editors complete from.
+// Walks each written path instead of enumerating every path of `T`, so a
+// recursive state needs no depth limit. Paths near a misspelled one join the
+// keys, which is what editors complete from.
 type CheckedKeyBy<T, K, Atomic> =
   IsExact<keyof K> extends true
     ? {
         readonly [P in keyof K]: CheckedIdentity<
           K[P],
-          IdentityAt<T, `${P & (string | number)}`, Atomic>,
+          IdentityAt<T, P, Atomic>,
           NearPath<T, `${P & (string | number)}`, Atomic>
         >;
       } & {
         readonly [P in Exclude<Unlisted<T, keyof K, Atomic> | KeyOf<K>, keyof K>]?: IdentityAt<
           T,
-          `${P & (string | number)}`,
+          P,
           Atomic
         >;
       }
@@ -173,10 +169,8 @@ type CheckedReplace<T, Paths extends readonly unknown[], Atomic> = {
 };
 
 type CheckedPath<T, P, Atomic> = P extends string
-  ? IsExact<P> extends true
-    ? [At<T, P, Atomic>] extends [never]
-      ? NearPath<T, P, Atomic>
-      : P
+  ? [IsExact<P>, At<T, P, Atomic>] extends [true, never]
+    ? NearPath<T, P, Atomic>
     : P
   : P;
 
@@ -190,8 +184,8 @@ interface NoSuchList<Nearby> {
   readonly nearby: Nearby;
 }
 
-type IdentityAt<T, Path extends string, Atomic> = IdentityField<
-  ItemOf<At<T, Path, Atomic>, Atomic>
+type IdentityAt<T, P, Atomic> = IdentityField<
+  ItemOf<At<T, `${P & (string | number)}`, Atomic>, Atomic>
 >;
 
 // Every possible item holds the field as a required string or number: the
@@ -228,14 +222,13 @@ type FieldAt<T, Name extends string, Atomic> = unknown extends T
   : FieldNamed<Mergeable<T, Atomic>, Name>;
 
 /** The fields that a path or identity can mean: a string cannot tell `0` from `"0"`. */
-type FieldNamed<V, Name extends string> = V extends unknown ? ValueAt<V, KeyNamed<V, Name>> : never;
+type FieldNamed<V, Name extends string> = V extends unknown
+  ? Present<Pick<V, KeyNamed<V, Name>>[KeyNamed<V, Name>]>
+  : never;
 type KeyNamed<V, Name extends string> = Extract<Spelling<Name>, keyof V>;
 type Spelling<Name extends string> =
   | Name
   | (Name extends `${infer Index extends number}` ? Index : never);
-
-// Distributes, since an index signature answers even a `never` key.
-type ValueAt<V, K extends keyof V> = K extends unknown ? Present<V[K]> : never;
 
 type ItemOf<List, Atomic> = unknown extends List
   ? List
@@ -246,13 +239,11 @@ type ItemOf<List, Atomic> = unknown extends List
     : never;
 
 /** Every path that shares the written one's deepest valid parent, itself included if valid. */
-type NearPath<T, Path extends string, Atomic> = unknown extends T
-  ? string
-  : Path extends `${infer Head}.${infer Rest}`
-    ? [Mergeable<StepInto<T, Head, Atomic>, Atomic>] extends [never]
-      ? SegmentsOf<Mergeable<T, Atomic>, Atomic>
-      : `${Head}.${NearPath<StepInto<T, Head, Atomic>, Rest, Atomic>}`
-    : SegmentsOf<Mergeable<T, Atomic>, Atomic>;
+type NearPath<T, Path extends string, Atomic> = Path extends `${infer Head}.${infer Rest}`
+  ? [Mergeable<StepInto<T, Head, Atomic>, Atomic>] extends [never]
+    ? SegmentsOf<Mergeable<T, Atomic>, Atomic>
+    : `${Head}.${NearPath<StepInto<T, Head, Atomic>, Rest, Atomic>}`
+  : SegmentsOf<Mergeable<T, Atomic>, Atomic>;
 
 type SegmentsOf<V, Atomic> = V extends unknown
   ? {
@@ -284,14 +275,14 @@ type NameOf<K> = K extends string | number
 // paths that share it, as the compiled policy tree does at run time. Below the
 // last rule nothing is left, so a recursive state reaches a type it has already
 // seen instead of a new one per path.
-type Rules<O> = KeyRules<O> | ReplaceRules<O>;
+type Rules<O> = KeyRules<O> | ReplaceRule<Extract<Option<O, "replace">, readonly string[]>[number]>;
 
 // A rule the type cannot be sure of is left out: its list then takes whole items
 // and no operator, which fits the state keyed or not, unless an item declares
 // `$delete`. An optional `keyBy` counts as unsure. A record spread over a
 // literal path goes unseen, since TypeScript types it as if it held nothing.
 type KeyRules<O> = [O] extends [{ readonly keyBy: infer K }]
-  ? false extends (K extends unknown ? IsExact<keyof K> : never)
+  ? false extends IsExact<KeyOf<K>>
     ? never
     : KeyRule<K, keyof K>
   : never;
@@ -303,26 +294,21 @@ type KeyRule<K, P extends keyof K> = P extends string | number
 
 // A path that may be replaced takes a whole value, so that a swap loses nothing.
 // An unknown one could be any field, so `[open` swaps them all.
-type ReplaceRules<O> = ReplaceRule<Option<O, "replace">>;
-type ReplaceRule<Paths> = Paths extends readonly (infer P extends string)[]
-  ? P extends unknown
-    ? IsExact<P> extends true
-      ? `${Edges<P>}.[swap`
-      : "[open"
-    : never
+type ReplaceRule<P> = P extends string
+  ? IsExact<P> extends true
+    ? `${Edges<P>}.[swap`
+    : "[open"
   : never;
 
 /** False for `string` and template patterns, which name no single path. */
 type IsExact<S> = S extends string | number ? ({} extends Record<S, 0> ? false : true) : false;
 
 /** True for one literal, since a union of them does not say which one holds. */
-type IsSingle<S, Each = S> = [S] extends [never]
-  ? false
-  : Each extends unknown
-    ? [S] extends [Each]
-      ? IsExact<S>
-      : false
-    : never;
+type IsSingle<S, Each = S> = Each extends unknown
+  ? [S] extends [Each]
+    ? IsExact<S>
+    : false
+  : never;
 
 type Edges<P extends string> = P extends `${infer Name}[]${infer Rest}`
   ? `${Name}.[]${Edges<Rest>}`
@@ -337,16 +323,17 @@ type Tree<R extends string> = {
 
 // An index signature stands for every key at once, so a rule on one entry makes
 // the type unable to tell whether this entry has it.
-type Step<R extends string, Edge extends string> = "[open" extends R
-  ? "[swap"
-  : IsExact<Edge> extends true
-    ? Tree<R> extends { readonly [E in Edge]: infer Rest extends string }
-      ? Rest
-      : never
-    : [Extract<keyof Tree<R>, Edge>] extends [never]
-      ? never
-      : "[swap";
-type StepField<R extends string, K> = K extends string | number ? Step<R, `${K}`> : never;
+type Step<R extends string, K> = K extends string | number
+  ? "[open" extends R
+    ? "[swap"
+    : IsExact<K> extends true
+      ? Tree<R> extends { readonly [E in `${K}`]: infer Rest extends string }
+        ? Rest
+        : never
+      : [Extract<keyof Tree<R>, `${K}`>] extends [never]
+        ? never
+        : "[swap"
+  : never;
 
 // --- Positions -------------------------------------------------------------
 
@@ -360,7 +347,7 @@ type ValueDelta<V, R extends string, Atomic> = "[swap" extends R
         ? [Step<R, "[by">] extends [never]
           ? V
           : ListDelta<Present<Item>, Step<R, "[]">, Step<R, "[by">, Atomic>
-        : IsOpaque<V> extends true
+        : [Mergeable<V, Atomic>] extends [never]
           ? Whole<V>
           : [Step<R, "[by">] extends [never]
             ? Fields<V, R, Atomic>
@@ -373,25 +360,23 @@ type Whole<V> = V extends Scalar | readonly unknown[]
   ? V
   : [keyof V] extends [never]
     ? V
-    : "$delete" extends keyof V
-      ? false extends IsExact<keyof V>
-        ? V & Unmarked
-        : V
+    : ["$delete", IsExact<keyof V>] extends [keyof V, true]
+      ? V
       : V & Unmarked;
 
 type Unmarked = { readonly $delete?: undefined };
 
-type ObjectDelta<V, R extends string, Atomic> = V extends unknown ? Fields<V, R, Atomic> : never;
-
 // A type with no known fields, such as `object`, takes any object.
-type Fields<V, R extends string, Atomic> = [keyof V] extends [never]
-  ? V
-  : {
-      readonly [K in keyof V]?:
-        | ValueDelta<V[K], StepField<R, K>, Atomic>
-        | undefined
-        | ({} extends Pick<V, K> ? DeleteOf<V[K]> : never);
-    } & NoOperator;
+type Fields<V, R extends string, Atomic> = V extends unknown
+  ? [keyof V] extends [never]
+    ? V
+    : {
+        readonly [K in keyof V]?:
+          | ValueDelta<V[K], Step<R, K>, Atomic>
+          | undefined
+          | ({} extends Pick<V, K> ? DeleteOf<V[K]> : never);
+      } & NoOperator
+  : never;
 
 // A delete mentions nothing else. TypeScript reports an extra field only on a
 // fresh literal, so the fields of a record are ruled out by name.
@@ -428,9 +413,12 @@ type Tombstone<Item, Id extends string> = Item extends unknown
 
 type Scalar = string | number | boolean | bigint | symbol | null | undefined;
 type Leaf<Atomic> = Scalar | KnownOpaque | Atomic;
+
+// Error is unusually structural. Match its built-in fields exactly so plain
+// error payload records keep their recursive delta shape.
 type Mergeable<V, Atomic> = V extends Leaf<Atomic> | readonly unknown[]
   ? never
-  : IsOpaque<V> extends true
+  : [V, keyof V, keyof Error] extends [Error, keyof Error, keyof V]
     ? never
     : V;
 
@@ -446,11 +434,3 @@ type KnownOpaque =
   | RegExp
   | WeakMap<object, unknown>
   | WeakSet<object>;
-
-// Error is unusually structural. Match its built-in fields exactly so plain
-// error payload records keep their recursive delta shape.
-type IsOpaque<V> = V extends Error
-  ? [keyof V, keyof Error] extends [keyof Error, keyof V]
-    ? true
-    : false
-  : false;
