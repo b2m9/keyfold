@@ -17,5 +17,7 @@ plainMerge(board, { size: { width: 1 } });
 configure({ replace: ["parent"] })(board, { size: { width: 1 } });
 // @ts-expect-error the declared policy replaces `size` whole
 merge(board, { size: { width: 1 } });
+// @ts-expect-error an unknown option throws, even without a value
+configure({ keyBy: { cards: "id" }, replce: undefined });
 // @ts-expect-error a generated delta stays with its policy
 inlineMerge(board, diff(board, board));

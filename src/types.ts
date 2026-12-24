@@ -119,7 +119,7 @@ export type CheckedOptions<T, O extends MergeOptions, Atomic = never> = [O] exte
     } &
       // Every option `O` names must be passed, and a misspelled one is refused.
       { readonly [Option in keyof O]: unknown } & {
-      readonly [Option in Exclude<KeyOf<O>, keyof MergeOptions>]?: never;
+      readonly [Option in Exclude<KeyOf<O>, keyof MergeOptions>]: never;
     };
 
 // The keys of every member. A valid member of a union would otherwise hide a

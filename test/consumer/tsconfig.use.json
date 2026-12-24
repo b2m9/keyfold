@@ -1,5 +1,11 @@
 {
   "extends": "../../tsconfig.json",
-  "compilerOptions": { "declaration": false, "declarationMap": false, "skipLibCheck": false },
+  "compilerOptions": {
+    "declaration": false,
+    "declarationMap": false,
+    // As in most dependents: an optional property then takes `undefined`.
+    "exactOptionalPropertyTypes": false,
+    "skipLibCheck": false
+  },
   "include": ["use.ts"]
 }
