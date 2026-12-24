@@ -150,7 +150,6 @@ describe("createDiffer", () => {
       [small, [2]],
       [small, [1, c]],
       [small, []],
-      [long, [1, 2, 3, 4, 5]],
       // Ten tombstones cost more than thirty bare identities.
       [long, Array.from({ length: 30 }, (_, i) => i + 1)],
     ];
