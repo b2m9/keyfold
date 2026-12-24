@@ -264,19 +264,38 @@ describe("createDiffer", () => {
     expect(createMerger<Tree>().with(options)(base, delta)).toEqual(next);
   });
 
-  test("throws KeyfoldMergeError for a keyed list a merge would reject", () => {
+  test("throws KeyfoldDiffError for a keyed list a merge would reject", () => {
     const base = board();
     const duplicated = withRows(base, 1, 1);
-    expect(() => diff(base, duplicated)).toThrow(KeyfoldMergeError);
-    expect(() => diff(duplicated, base)).toThrow(KeyfoldMergeError);
+    for (const [from, to, source] of [
+      [duplicated, base, "base"],
+      [base, duplicated, "next"],
+    ] as const) {
+      expect(() => diff(from, to)).toThrow(KeyfoldDiffError);
+      expect(() => diff(from, to)).toThrow(
+        expect.objectContaining({
+          message: expect.stringContaining(`${source} list`),
+          cause: expect.any(KeyfoldMergeError),
+        }),
+      );
+    }
   });
 
-  test("throws KeyfoldMergeError for an identity that cannot describe itself", () => {
+  test("passes native errors through", () => {
+    const cycle = (): Tree => {
+      const tree: Tree = {};
+      tree.self = tree;
+      return tree;
+    };
+    expect(() => createDiffer<Tree>()(cycle(), cycle())).toThrow(RangeError);
+  });
+
+  test("throws KeyfoldDiffError for an identity that cannot describe itself", () => {
     const base = board();
     for (const id of [Object.create(null), JSON.parse('{"toString":0}')]) {
       const invalid = withRows(base, { id, title: "X" } as unknown as Row);
-      expect(() => diff(base, invalid)).toThrow(KeyfoldMergeError);
-      expect(() => diff(invalid, base)).toThrow(KeyfoldMergeError);
+      expect(() => diff(base, invalid)).toThrow(KeyfoldDiffError);
+      expect(() => diff(invalid, base)).toThrow(KeyfoldDiffError);
     }
   });
 

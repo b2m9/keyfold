@@ -745,6 +745,16 @@ createMerger<{
 createMerger<{
   data: Entries & { order: { items_entry: { id: string }[] } };
 }>().with({ keyBy: { "data.order.items_entry": "id" } });
+// An entry is addressable whatever it holds, but only as what it is.
+createMerger<{ byId: Record<string, null> }>().with({ replace: ["byId.a"] });
+createMerger<{ byId: Record<string, number> }>().with(
+  // @ts-expect-error a number holds no field
+  { replace: ["byId.a.b"] },
+);
+createMerger<{ byId: Record<string, { a: 1 }> }>().with(
+  // @ts-expect-error the entry is no list
+  { replace: ["byId.a[]"] },
+);
 // The dictionary field itself stays addressable.
 createMerger<{
   m: Record<number, { rows: { id: string }[] }>;
@@ -820,3 +830,40 @@ createMerger<any>().with({ keyBy: { "any.thing": "id" } });
 const mistyped = { keyBy: { "board.tasks": "id", "board.taks": "id" } } as const;
 // @ts-expect-error a typo next to a valid path
 createMerger<Board>().with(mistyped);
+
+// `*` is reserved, so no path may use it, even where any other name passes.
+type Starred = {
+  "*": { rows: { id: string }[] };
+  byId: Record<string, { rows: { id: string }[] }>;
+  open: unknown;
+  tagged: { "*": string }[];
+};
+createMerger<Starred>().with(
+  // @ts-expect-error not a declared field
+  { replace: ["*"] },
+);
+createMerger<Starred>().with(
+  // @ts-expect-error nor a dictionary entry
+  { replace: ["byId.*"] },
+);
+createMerger<Starred>().with(
+  // @ts-expect-error nor a step to a list
+  { keyBy: { "byId.*.rows": "id" } },
+);
+createMerger<Starred>().with(
+  // @ts-expect-error nor below an unknown field
+  { replace: ["open.*[]"] },
+);
+declare const oneStarred: "byId.*" | "byId.a";
+declare const oneStarredList: readonly ["byId.*"] | readonly ["byId.a"];
+createMerger<{ byId: Record<string, null> }>().with(
+  // @ts-expect-error nor as one of several paths
+  { replace: [oneStarred] },
+);
+createMerger<{ byId: Record<string, null> }>().with(
+  // @ts-expect-error nor in one of several lists
+  { replace: oneStarredList },
+);
+// Part of a name is not reserved, and an identity is a field name rather than a path.
+createMerger<Starred>().with({ keyBy: { tagged: "*" }, replace: ["byId.a*"] });
+export const starred: Delta<Starred> = { "*": { rows: [] } };

@@ -196,11 +196,9 @@ describe("differ invariants", () => {
         try {
           delta = createDiffer<Tree>().with(options)(base, next);
         } catch (error) {
-          // A representable pair must diff. Which class names which fault is
-          // pinned by the isolated faults below: a fault elsewhere in the tree
-          // could excuse any class here.
+          // A representable pair must diff.
           if (representable(options, base) && representable(options, next)) throw error;
-          if (error instanceof KeyfoldDiffError || error instanceof KeyfoldMergeError) return;
+          if (error instanceof KeyfoldDiffError) return;
           throw error;
         }
         deepFreeze(delta);
@@ -213,7 +211,7 @@ describe("differ invariants", () => {
     );
   });
 
-  test("an isolated fault throws the error class that names it", () => {
+  test("every isolated fault throws KeyfoldDiffError", () => {
     const faults = [
       "root",
       "keyed object",
@@ -245,21 +243,16 @@ describe("differ invariants", () => {
           if (!atItem) return setField(next, key, value);
           return { ...next, items: [setField(list[0]!, key, value), ...list.slice(1)] };
         };
-        const faulty: Record<(typeof faults)[number], [unknown, new (message: string) => Error]> = {
-          root: [Object.assign(Object.create({ inherited: true }) as Tree, next), KeyfoldDiffError],
-          "keyed object": [{ ...next, items: { q: 1 } }, KeyfoldDiffError],
-          delete: [withField("label", { [operatorKey]: true }), KeyfoldDiffError],
-          "unsafe key": [withField(unsafeKey, 1), KeyfoldDiffError],
-          duplicate: [{ ...next, items: [...list, deepCopy(list[0])] }, KeyfoldMergeError],
-          $delete: [
-            { ...next, items: [setField(list[0]!, "$delete", true), ...list.slice(1)] },
-            KeyfoldMergeError,
-          ],
+        const faulty: Record<(typeof faults)[number], unknown> = {
+          root: Object.assign(Object.create({ inherited: true }) as Tree, next),
+          "keyed object": { ...next, items: { q: 1 } },
+          delete: withField("label", { [operatorKey]: true }),
+          "unsafe key": withField(unsafeKey, 1),
+          duplicate: { ...next, items: [...list, deepCopy(list[0])] },
+          $delete: { ...next, items: [setField(list[0]!, "$delete", true), ...list.slice(1)] },
         };
-        const [target, expected] = faulty[fault];
-        expect(() => createDiffer<Tree>().with(mergeOptions(drawn))(base, target as Tree)).toThrow(
-          expected,
-        );
+        const diff = createDiffer<Tree>().with(mergeOptions(drawn));
+        expect(() => diff(base, faulty[fault] as Tree)).toThrow(KeyfoldDiffError);
       }),
       fuzz,
     );

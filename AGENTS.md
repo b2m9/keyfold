@@ -68,7 +68,8 @@ may affect performance; the method is in `docs/benchmarks.md`.
   The differ throws `KeyfoldDiffError` for a change that would spell one.
 - **Policies compile once.** Reject malformed, contradictory, or unreachable
   path policy, and unknown options, when the merger is created. A keyed-list
-  item edge is entered only through reconciliation.
+  item edge is entered only through reconciliation. A `*` path segment is
+  reserved, so it throws; in states and deltas `*` is an ordinary field.
 - **An empty container is data; a missed operator is not.** An empty object or
   keyed list ensures its field exists, at every position; at a keyed path the
   only plain objects are operators, so `{}` throws there. An operator that
@@ -95,9 +96,11 @@ may affect performance; the method is in `docs/benchmarks.md`.
   keep base order; a move or an insert before a survivor uses `{ $all }`, and
   so does a removal that `{ $all }` spells smaller in JSON. Which form it picks
   is not a guarantee. Its field deletes are always `DELETE`, so
-  `JSON.stringify` alone carries a JSON-safe diff, and it throws
-  `KeyfoldDiffError` only for a changed value it cannot encode. A semantic
-  change to the fold updates the differ and the round-trip guarantee with it.
+  `JSON.stringify` alone carries a JSON-safe diff. It throws
+  `KeyfoldDiffError`, never the merger's class, for a `next` that is not a
+  plain object, for a changed value it cannot encode, and for a keyed list it
+  reads that a merge would reject as a base. A semantic change to the fold
+  updates the differ and the round-trip guarantee with it.
 
 ## Design principles
 
@@ -110,11 +113,12 @@ or RFC 7396 implementation.
 - Compose behavior from `keyBy` and `replace` before adding a new primitive.
 - Keep runtime behavior and `Delta<T, O>` honest about their different limits.
   Literal paths are checked as far as the state names its fields, not below an
-  `unknown` one, and the delta follows the policy they name. A policy the type
-  cannot be sure of falls back to whole values; never let one pass as no
-  policy. Do not claim static guarantees for other path strings, consistency
-  between policies, the base a delta meets, the variant it holds, parsed wire
-  data, or complete inserted items.
+  `unknown` one, where only `*` is refused, and the delta follows the policy
+  they name. A policy the type cannot be sure of falls back to whole values;
+  never let one pass as no policy. Do not claim static guarantees for other
+  path strings, a `keyBy` map that holds one, consistency between policies, the
+  base a delta meets, the variant it holds, parsed wire data, or complete
+  inserted items.
 - Preserve focused regression tests at semantic boundaries, and extend the
   invariant tests when a change affects a guarantee that holds across the
   library.

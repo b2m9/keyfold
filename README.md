@@ -148,7 +148,7 @@ The decoded delta keeps every guarantee when both states are representable (see 
 
 The differ reads only where `base` and `next` differ by reference. Diffing a reducer's output, which shares its untouched subtrees, costs only the changed region; diffing against a separately decoded snapshot shares nothing, so in the worst case it reads the whole state, as `replaceEqualDeep` does. A keyed list whose items moved, or that gained one before an existing item, costs one `$all` entry per item in the resulting list: moving one row of 10,000 sends 10,000 entries.
 
-A change that no delta can carry throws `KeyfoldDiffError` (see Errors); send a snapshot instead.
+A change that no delta can carry throws `KeyfoldDiffError`; see Errors for when to send the whole state instead.
 
 ## API
 
@@ -299,11 +299,13 @@ complete list `{ $all: [] }`.
 
 ### Errors
 
+Every error class here extends `KeyfoldError`, so one `instanceof` check catches them all.
+
 `with` throws `KeyfoldConfigError` for malformed, unknown, or contradictory options. `createMerger` and `createDiffer` take no arguments and throw it for any. A merger throws `KeyfoldMergeError` for a delta that is not a plain object, for a `$delete` or `$all` that is malformed or misplaced, and for the keyed-list protocol violations it detects, such as invalid or duplicate identities, a plain object other than `{ $all: [...] }` or a delete at a keyed path, and complete-list entries that are invalid, duplicated, carry `$delete`, or keep an identity the base lacks. Other out-of-contract input is not necessarily detected, and some of it throws natively instead — a cycle the fold recurses through raises `RangeError`. A throw never leaves a partially merged tree behind.
 
-A differ throws `KeyfoldDiffError` when it cannot encode `next` as a delta: `next` is not a plain object, or it holds a changed value no delta can carry. That is a plain object at a keyed path or, in an object the fold interprets, a field named `$delete`, `$all` or an unsafe key that was added, removed or changed. A changed replacement that would read as a delete, `{ $delete: true }` alone, throws too. Deeper inside a replacement or an unkeyed array, all of these are data. Fall back to sending a snapshot. An unchanged value is omitted, so it never throws. A differ also throws `KeyfoldMergeError` for a keyed list it reads, in `base` or `next`, that a merge would reject as a base, with the same check and message as a merge. Messages that name an item say `base` or `next`. Like the merger, it checks only what it reads, so a corrupt list both states share by reference passes.
+A differ throws `KeyfoldDiffError` when it cannot encode `next` as a delta: `next` is not a plain object, or it holds a changed value no delta can carry. That is a plain object at a keyed path or, in an object the fold interprets, a field named `$delete`, `$all` or an unsafe key that was added, removed or changed. A changed replacement that would read as a delete, `{ $delete: true }` alone, throws too. Deeper inside a replacement or an unkeyed array, all of these are data. A `next` that is not a plain object always throws; the others pass while their data is unchanged, since the delta then omits them. A differ also throws `KeyfoldDiffError` for a keyed list it reads, in `base` or `next`, that a merge would reject as a base; the message says which. Like the merger, it checks only what it reads, so a corrupt list both states share by reference passes.
 
-All three classes are exported for `instanceof` matching.
+Report the error. If `next` is sound, replace the recipient's whole state with it instead of merging, which also repairs a corrupt `base`. If `next` is not a plain object or holds a corrupt keyed list, correct it where it is produced: installing it only moves the failure to later diffs and merges that read the list.
 
 ## Paths
 
@@ -315,11 +317,11 @@ Paths are dot-separated property names. `[]` means “inside each keyed item of 
 "order.items[].components[]";
 ```
 
-There are no wildcards, indices, root tokens, or escaping. Properties containing `.`, `[`, or `]` are not addressable. The root is always an object merge and cannot be keyed or replaced, so wrap a top-level array in a field: `createMerger<{ items: Item[] }>()`, not `createMerger<Item[]>()`.
+There are no wildcards, indices, root tokens, or escaping. Properties containing `.`, `[`, or `]` are not addressable, and neither is one named `*`: as a path segment it is reserved and throws. In a state or a delta, `*` is an ordinary field; to swap its value whole, put its parent under `replace`, or rename it if it is a top-level field, which has no such parent. The root is always an object merge and cannot be keyed or replaced, so wrap a top-level array in a field: `createMerger<{ items: Item[] }>()`, not `createMerger<Item[]>()`.
 
-All configuration is validated when the merger is created: bad grammar, unknown options, reserved names (`$delete`, `$all` and the unsafe keys), duplicates, `[]` segments under lists that have no key, policies made unreachable by a broader `replace`, and a path that is both keyed and replaced all throw. Those checks see only the paths, never `T` or runtime data.
+All configuration is validated when the merger is created: bad grammar, unknown options, reserved names (`$delete`, `$all`, `*` and the unsafe keys), duplicates, `[]` segments under lists that have no key, policies made unreachable by a broader `replace`, and a path that is both keyed and replaced all throw. Those checks see only the paths, never `T` or runtime data.
 
-Literal paths are also checked against `T` at compile time: each names a position of `T`, at any depth, and each identity is a required `string | number` field of every item the list can hold, `null` and `undefined` aside. Consistency between policies and anything about runtime data stay runtime checks. The type passes what it cannot judge: a path below an `unknown` or `any` field, an identity field typed `any`, and a path without a literal type. Items typed `unknown` or `any` are not checked either, in the options or in a delta. It also accepts a field that is a list in one variant and an object in another, which can still throw at merge.
+Literal paths are also checked against `T` at compile time: each names a position of `T`, at any depth, and each identity is a required `string | number` field of every item the list can hold, `null` and `undefined` aside. Consistency between policies and anything about runtime data stay runtime checks. The type passes what it cannot judge: a path below an `unknown` or `any` field (unless a segment is `*`), an identity field typed `any`, and a path without a literal type. One such path in a `keyBy` map leaves the whole map unchecked. Items typed `unknown` or `any` are not checked either, in the options or in a delta. It also accepts a field that is a list in one variant and an object in another, which can still throw at merge.
 
 ## Semantics
 
@@ -337,7 +339,7 @@ Literal paths are also checked against `T` at compile time: each names a positio
   - Two values hold the **same data** when they are equal under `Object.is`, arrays of equal length with the same data at each index, or plain records whose own enumerable fields that do not hold `undefined` match by key and hold the same data. A non-plain object holds the same data only as itself. This is looser than strict deep equality: `{ a: undefined }` and `{}` hold the same data, inside a replaced value too.
   - A state is **representable** when it is ordinary data (see Limits: plain records and plain arrays) whose root is a plain object; every keyed path holds a list a merge accepts as a base, or a value that is neither an array nor a plain object; no object field the fold interprets is named `$delete`, `$all`, `__proto__`, `constructor` or `prototype`; and no `replace` path holds a record that reads as a delete, one whose only mentioned field is `$delete: true`. Unsafe keys and fields holding `undefined` are unmentioned there too.
 
-  Prototypes are not carried: a record in `next` arrives with whatever prototype the merge gives its container. Outside representable states the differ throws `KeyfoldDiffError` or `KeyfoldMergeError` for what it detects, and nothing more is promised.
+  Prototypes are not carried: a record in `next` arrives with whatever prototype the merge gives its container. Outside representable states the differ throws `KeyfoldDiffError` for what it detects, and nothing more is promised.
 
 - Every valid delta is deterministic and idempotent: re-applying the same delta object returns the previous result by reference. A separately decoded frame keeps that reference only when every replacement value is unchanged under `Object.is`. Ordinary JSON parsing satisfies that for primitives but allocates fresh objects and arrays, so a store can drop duplicate frames with one equality check only while none of them replace with an object or an array. Bare identities in a complete list keep that property.
 
