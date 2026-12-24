@@ -305,7 +305,7 @@ Every error class here extends `KeyfoldError`, so one `instanceof` check catches
 
 A differ throws `KeyfoldDiffError` when it cannot encode `next` as a delta: `next` is not a plain object, or it holds a changed value no delta can carry. That is a plain object at a keyed path or, in an object the fold interprets, a field named `$delete`, `$all` or an unsafe key that was added, removed or changed. A changed replacement that would read as a delete, `{ $delete: true }` alone, throws too. Deeper inside a replacement or an unkeyed array, all of these are data. A `next` that is not a plain object always throws; the others pass while their data is unchanged, since the delta then omits them. A differ also throws `KeyfoldDiffError` for a keyed list it reads, in `base` or `next`, that a merge would reject as a base; the message says which. Like the merger, it checks only what it reads, so a corrupt list both states share by reference passes.
 
-If `next` is sound, replace the recipient's whole state with it instead of merging, which also repairs a corrupt `base`. If `next` is not a plain object or holds a corrupt keyed list, correct it where it is produced: installing it only moves the failure to later diffs and merges that read the list.
+Report the error. If `next` is sound, replace the recipient's whole state with it instead of merging, which also repairs a corrupt `base`. If `next` is not a plain object or holds a corrupt keyed list, correct it where it is produced: installing it only moves the failure to later diffs and merges that read the list.
 
 ## Paths
 
