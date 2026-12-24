@@ -43,7 +43,7 @@
     "check": "vp check && vp run check:types && vp test run && vp run check:exports && vp run check:consumer",
     "check:types": "vp exec tsc -p tsconfig.test.json",
     "check:exports": "vp run build && vp exec publint && vp exec attw --pack --profile esm-only .",
-    "check:consumer": "vp exec tsc -p test/consumer && vp exec tsc -p test/consumer/tsconfig.use.json",
+    "check:consumer": "vp run build && vp exec tsc -p test/consumer && vp exec tsc -p test/consumer/tsconfig.use.json",
     "prepack": "vp run build"
   },
   "devDependencies": {

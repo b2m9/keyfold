@@ -319,7 +319,7 @@ There are no wildcards, indices, root tokens, or escaping. Properties containing
 
 All configuration is validated when the merger is created: bad grammar, unknown options, reserved names (`$delete`, `$all` and the unsafe keys), duplicates, `[]` segments under lists that have no key, policies made unreachable by a broader `replace`, and a path that is both keyed and replaced all throw. Those checks see only the paths, never `T` or runtime data.
 
-Literal paths are also checked against `T` at compile time: each names a position of `T`, at any depth, and each identity is a required `string | number` field of every item the list can hold, `null` and `undefined` aside. Consistency between policies and anything about runtime data stay runtime checks. The type passes what it cannot judge: a path below an `unknown` or `any` field, and a path without a literal type. Items typed `unknown` or `any` are not checked either, in the options or in a delta. It also accepts a field that is a list in one variant and an object in another, which can still throw at merge.
+Literal paths are also checked against `T` at compile time: each names a position of `T`, at any depth, and each identity is a required `string | number` field of every item the list can hold, `null` and `undefined` aside. Consistency between policies and anything about runtime data stay runtime checks. The type passes what it cannot judge: a path below an `unknown` or `any` field, an identity field typed `any`, and a path without a literal type. Items typed `unknown` or `any` are not checked either, in the options or in a delta. It also accepts a field that is a list in one variant and an object in another, which can still throw at merge.
 
 ## Semantics
 
