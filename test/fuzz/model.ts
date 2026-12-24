@@ -5,7 +5,7 @@
  * `difference`. A disagreement is triaged against the README, not assumed to
  * be a library bug.
  */
-import { DELETE, DELETE_TOKEN, type MergeOptions } from "../../src/index.js";
+import type { MergeOptions } from "../../src/index.js";
 
 export class ModelError extends Error {}
 
@@ -16,6 +16,8 @@ type Identity = string | number;
 /** A slot with no own field, distinct from a field that holds `undefined`. */
 const ABSENT = Symbol("absent");
 const UNSAFE = new Set<Key>(["__proto__", "constructor", "prototype"]);
+/** Names reserved for operators in every object the fold interprets. */
+export const OPERATORS = new Set<Key>(["$delete", "$all"]);
 
 /** Every container the model builds, mapped to the base slot it was folded onto. */
 const origins = new WeakMap<object, unknown>();
@@ -48,8 +50,27 @@ export function mentioned(record: object): Map<Key, unknown> {
   return fields;
 }
 
+/** A field delete: a record that mentions `$delete: true` and nothing else. */
+export function isDelete(value: unknown): boolean {
+  // The marker is read alone first: without it the value may be a replacement,
+  // whose other fields the fold never reads.
+  return (
+    isPlain(value) && mentionedField(value, "$delete") === true && mentionsOnly(value, "$delete")
+  );
+}
+
+/**
+ * The rule that gives every operator its shape. Reading stops at the first
+ * other field, since the record may then be data the fold reads no further.
+ */
+function mentionsOnly(record: object, ...names: Key[]): boolean {
+  return ownKeys(record).every(
+    (key) => names.includes(key) || mentionedField(record, key) === undefined,
+  );
+}
+
 /** One field's interpreted value, read without touching any other field. */
-function mentionedField(record: object, key: string): unknown {
+function mentionedField(record: object, key: Key): unknown {
   return Object.prototype.propertyIsEnumerable.call(record, key) && !UNSAFE.has(key)
     ? (record as Fields)[key]
     : undefined;
@@ -83,8 +104,6 @@ export function define(record: Fields, key: Key, value: unknown): void {
 export function createModel(options: MergeOptions): (base: unknown, delta: unknown) => unknown {
   const keyBy = new Map(Object.entries(options.keyBy ?? {}));
   const replace = new Set(options.replace ?? []);
-  const isDelete = (value: unknown) =>
-    value === DELETE || (options.wireDeletes === true && value === DELETE_TOKEN);
 
   function fold(slot: unknown, delta: unknown, path: string | null): unknown {
     if (path !== null && replace.has(path)) return delta;
@@ -106,6 +125,7 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
 
     const writes = new Map<Key, unknown>();
     for (const [key, value] of fields) {
+      if (OPERATORS.has(key)) throw new ModelError("a malformed or misplaced operator");
       const present = target !== undefined && Object.hasOwn(target, key);
       if (isDelete(value)) {
         if (present) writes.set(key, ABSENT);
@@ -134,7 +154,6 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
 
   function validIdentity(id: unknown): Identity {
     if (!isIdentity(id)) throw new ModelError("invalid identity");
-    if (isDelete(id)) throw new ModelError("the wire token is not an identity");
     return id;
   }
 
@@ -143,9 +162,7 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
     const marker = mentionedField(item, "$delete");
     if (marker === undefined) return false;
     if (marker !== true) throw new ModelError("$delete must be true");
-    for (const key of mentioned(item).keys()) {
-      if (key !== idField && key !== "$delete") throw new ModelError("tombstone carries a field");
-    }
+    if (!mentionsOnly(item, idField, "$delete")) throw new ModelError("tombstone carries a field");
     return true;
   }
 
@@ -189,9 +206,8 @@ export function createModel(options: MergeOptions): (base: unknown, delta: unkno
   // The declared list is always built; `difference` demands the base
   // reference when it restates every position.
   function complete(slot: unknown, delta: object, idField: string, itemPath: string) {
-    const fields = mentioned(delta);
-    const entries = fields.get("$all");
-    if (fields.size !== 1 || !Array.isArray(entries)) throw new ModelError("not { $all: [...] }");
+    const entries = mentionsOnly(delta, "$all") ? mentionedField(delta, "$all") : undefined;
+    if (!Array.isArray(entries)) throw new ModelError("not { $all: [...] }");
     const { items, ids } = baseList(slot, idField);
     const seen = new Set<Identity>();
     const result = Array.from(entries, (entry: unknown) => {
@@ -255,8 +271,6 @@ export function sameData(a: unknown, b: unknown): boolean {
 export function representable(options: MergeOptions, tree: unknown): boolean {
   const keyBy = options.keyBy ?? {};
   const replace = new Set(options.replace ?? []);
-  const isDelete = (value: unknown) =>
-    value === DELETE || (options.wireDeletes === true && value === DELETE_TOKEN);
 
   const visit = (value: unknown, path: string | null): boolean => {
     if (path !== null && replace.has(path)) return true;
@@ -268,7 +282,12 @@ export function representable(options: MergeOptions, tree: unknown): boolean {
     return ownKeys(value).every((key) => {
       const field = value[key];
       if (field === undefined) return true;
-      return !UNSAFE.has(key) && !isDelete(field) && visit(field, childPath(path, key));
+      return (
+        !UNSAFE.has(key) &&
+        !OPERATORS.has(key) &&
+        !isDelete(field) &&
+        visit(field, childPath(path, key))
+      );
     });
   };
   const list = (items: unknown[], idField: string, itemPath: string): boolean => {
@@ -277,7 +296,7 @@ export function representable(options: MergeOptions, tree: unknown): boolean {
     return Array.from(items).every((item) => {
       if (!isPlain(item)) return false;
       const id = mentionedField(item, idField);
-      if (!isIdentity(id) || isDelete(id) || seen.has(id)) return false;
+      if (!isIdentity(id) || seen.has(id)) return false;
       if (mentionedField(item, "$delete") !== undefined) return false;
       seen.add(id);
       return visit(item, itemPath);

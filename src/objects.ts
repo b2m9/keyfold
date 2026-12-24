@@ -1,5 +1,5 @@
 /** Keys a recursive merge must never follow. */
-export const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
+const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
 export function isUnsafeKey(key: PropertyKey): boolean {
   return typeof key === "string" && UNSAFE_KEYS.has(key);
@@ -19,11 +19,14 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
   return prototype === Object.prototype || prototype === null;
 }
 
+/** True for an own enumerable property, decided without reading it. */
+export function isEnumerable(source: object, key: PropertyKey): boolean {
+  return Object.prototype.propertyIsEnumerable.call(source, key);
+}
+
 /** Own enumerable string and symbol keys, matching object-spread semantics. */
 export function enumerableOwnKeys(source: object): PropertyKey[] {
-  return Reflect.ownKeys(source).filter((key) =>
-    Object.prototype.propertyIsEnumerable.call(source, key),
-  );
+  return Reflect.ownKeys(source).filter((key) => isEnumerable(source, key));
 }
 
 /**

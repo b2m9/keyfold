@@ -59,6 +59,61 @@ export const nestedRequiredDelete: Delta<Shape> = {
   },
 };
 
+export const requiredDictionaryDelete: Delta<{ byId: Record<string, unknown> }> = {
+  // @ts-expect-error a required dictionary cannot be deleted either
+  byId: DELETE,
+};
+
+export const mixedDelete: Delta<{ extra?: { a?: string } }> = {
+  // @ts-expect-error a field delete carries no other field
+  extra: { $delete: true, a: "x" },
+};
+
+// A record that declares `$delete` belongs in a replacement: whole, or without it.
+type Flagged = { blob: { $delete: boolean; value: string } };
+export const flaggedWhole: Delta<Flagged> = { blob: { $delete: true, value: "x" } };
+export const flaggedPartial: Delta<Flagged> = { blob: { value: "x" } };
+export const flaggedDelete: Delta<Flagged> = {
+  // @ts-expect-error the required record cannot be deleted
+  blob: DELETE,
+};
+type Listed = { blob: { $all: boolean; value: string } };
+export const listedWhole: Delta<Listed> = { blob: { $all: true, value: "x" } };
+export const listedUnmarked: Delta<Listed> = { blob: { value: "x" } };
+export const listedPartial: Delta<Listed> = {
+  // @ts-expect-error under `replace` a partial record would drop its siblings
+  blob: { $all: true },
+};
+type OpenListed = { blob: Record<string, unknown> & { $all?: boolean } };
+export const openListedWhole: Delta<OpenListed> = { blob: { $all: true, value: "x" } };
+export const openListedDelete: Delta<OpenListed> = {
+  // @ts-expect-error declaring `$all` does not open a required dictionary to DELETE
+  blob: DELETE,
+};
+type MarkedRow = { id: string; $delete?: boolean };
+export const markedEntry: Delta<{ rows: MarkedRow[] }, never, true> = {
+  // @ts-expect-error a complete list entry carries no marker, declared or not
+  rows: { $all: [{ id: "a", $delete: true }] },
+};
+
+// A misplaced `$all` is no field, while one at a possible list stays open.
+export const dictionaryAll: Delta<{ byId: Record<string, unknown> }> = {
+  // @ts-expect-error a dictionary holds no operator name
+  byId: { $all: [] },
+};
+const strayAll = { required: 1, $all: [] };
+export const recordAll: Delta<Shape> = {
+  // @ts-expect-error nor does a record, in a value that is not a fresh literal
+  nested: strayAll,
+};
+type Rows = { rows: { id: string }[] | Record<string, { id: string }> };
+export const listOrDictionaryAll: Delta<Rows, never, true> = {
+  rows: { $all: ["a", { id: "b" }] },
+};
+export const openObject: Delta<{ meta: object }> = { meta: { x: 1 } };
+
+export const literalDelete: Delta<Shape> = { optional: { $delete: true } };
+
 const readonlyTags = ["a", "b"] as const;
 export const readonlyArrayDelta: Delta<{ tags: readonly string[] }> = { tags: readonlyTags };
 
@@ -148,9 +203,9 @@ keyedAny({ tags: [], models: [] }, { models: { $all: [] } });
 
 // A differ widens where a merger narrows: only options whose static type rules
 // out keyBy promise output without complete lists.
-const unkeyedDiff = createDiffer<Shape>({ wireDeletes: true });
+const unkeyedDiff = createDiffer<Shape>({ replace: ["nested"] });
 export const unkeyedDelta: Delta<Shape> = unkeyedDiff(shape, shape);
-createMerger<Shape>({ wireDeletes: true })(shape, unkeyedDiff(shape, shape));
+createMerger<Shape>({ replace: ["nested"] })(shape, unkeyedDiff(shape, shape));
 
 const keyedDiff = createDiffer<Shape>({ keyBy: { items: "id" } });
 keyedMerge(shape, keyedDiff(shape, shape));

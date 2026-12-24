@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, test } from "vite-plus/test";
-import { createMerger, DELETE, DELETE_TOKEN, KeyfoldMergeError, type Delta } from "../src/index.js";
+import { createMerger, DELETE, KeyfoldMergeError, type Delta } from "../src/index.js";
 
 interface Profile {
   name: string;
@@ -169,8 +169,7 @@ describe("object folding", () => {
 
 describe("top-level delta", () => {
   type State = { title?: string; tasks: { id: string }[] };
-  // Wire deletes enabled, so a top-level `DELETE_TOKEN` would otherwise be interpreted.
-  const merge = createMerger<State>({ keyBy: { tasks: "id" }, wireDeletes: true });
+  const merge = createMerger<State>({ keyBy: { tasks: "id" } });
 
   class Task {
     id = "a";
@@ -181,7 +180,7 @@ describe("top-level delta", () => {
     ["an empty array", []],
     ["a keyed-looking array", [{ id: "a" }]],
     ["DELETE", DELETE],
-    ["DELETE_TOKEN", DELETE_TOKEN],
+    ["a complete list", { $all: [] }],
     ["undefined", undefined],
     ["a class instance", new Task()],
     ["a record built in another realm", runInNewContext("({ title: 'x' })") as unknown],

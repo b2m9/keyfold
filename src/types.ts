@@ -1,4 +1,4 @@
-type Delete = typeof import("./sentinels.js").DELETE;
+type Delete = typeof import("./operators.js").DELETE;
 
 export interface MergeOptions {
   /**
@@ -14,9 +14,6 @@ export interface MergeOptions {
    * matched keyed-list items while preserving identity reconciliation.
    */
   readonly replace?: readonly string[];
-
-  /** Interpret `DELETE_TOKEN` as a field delete at interpreted positions. */
-  readonly wireDeletes?: boolean;
 }
 
 /**
@@ -57,7 +54,6 @@ export type CheckedMergeOptions<T, Atomic = never> =
 type CheckedOptions<T, Atomic> = {
   readonly keyBy?: KeyByOf<PolicyPath<T, Atomic>>;
   readonly replace?: readonly ReplacePath<PolicyPath<T, Atomic>>[];
-  readonly wireDeletes?: boolean;
 };
 
 /** One path a policy may name, with the identity fields it offers as a list. */
@@ -165,7 +161,9 @@ type Unaddressable =
   | `${string}${"." | "[" | "]"}${string}`
   | "__proto__"
   | "constructor"
-  | "prototype";
+  | "prototype"
+  | "$delete"
+  | "$all";
 
 type FieldPaths<Value, Atomic, Path extends string, D extends number, Seen> =
   | PolicyPathEntry<Path, never>
@@ -202,7 +200,7 @@ type IsSeenOne<T, Seen> = Seen extends unknown
  * `infer` so that an error lists the candidate fields, not this alias's name.
  */
 type IdentityField<Item> = {
-  [Key in DeclaredKey<Item>]-?: Key extends Unaddressable | "$delete"
+  [Key in DeclaredKey<Item>]-?: Key extends Unaddressable
     ? never
     : [Item] extends [Record<Key, string | number>]
       ? Key
@@ -239,8 +237,8 @@ type IsMergeable<Value, Atomic> = Value extends Atomic
  * `Keyed` admits `{ $all: [...] }` complete lists at every array of object
  * elements, unless the element type is wholly `Atomic` or a known opaque type.
  * Like `$delete`, it cannot say which arrays are keyed or whether each entry
- * is a plain item, so the runtime checks every entry; at an unkeyed path it
- * takes one as data and replaces the array with an object.
+ * is a plain item, so the runtime checks every entry of a keyed list. Elsewhere
+ * `$all` throws in an object the fold interprets and is data in a replacement.
  */
 export type Delta<T, Atomic = never, Keyed extends boolean = false> = T extends Atomic
   ? T
@@ -258,9 +256,8 @@ type DeltaArray<ArrayType extends readonly unknown[], Atomic, Keyed extends bool
       : readonly DeltaItem<ArrayType[number], Atomic, Keyed>[])
   | (Keyed extends true ? CompleteList<ArrayType[number], Atomic> : never);
 
-// A direct entry removes by omission, so it never carries a tombstone; the
-// intersection also rejects one held in a variable, which excess-property
-// checks miss.
+// A direct entry removes by omission, so it never carries a tombstone, not even
+// where the item type declares the field.
 type CompleteList<Element, Atomic> = [Element] extends [Atomic]
   ? never
   : IsKnownOpaque<Element> extends true
@@ -275,19 +272,38 @@ type CompleteList<Element, Atomic> = [Element] extends [Atomic]
         }
       : never;
 
-type DeltaObject<T extends object, Atomic, Keyed extends boolean> = {
-  readonly [Key in keyof T]?:
-    | Delta<T[Key], Atomic, Keyed>
-    | undefined
-    | ({} extends Pick<T, Key> ? Delete : never);
-};
+type DeltaObject<T extends object, Atomic, Keyed extends boolean> =
+  | ({
+      readonly [Key in keyof T]?:
+        | Delta<T[Key], Atomic, Keyed>
+        | undefined
+        | ({} extends Pick<T, Key> ? Delete : never);
+    } & OperatorFree<T>)
+  // A record that declares an operator name lives in a replacement, so it is
+  // sent whole, still without a name it does not declare.
+  | (Extract<OperatorName, DeclaredKey<T>> extends never
+      ? never
+      : T & { readonly [Name in Exclude<OperatorName, DeclaredKey<T>>]?: undefined });
+
+type OperatorName = "$delete" | "$all";
+
+// Operator names are never fields of a delta: without this, a required
+// dictionary would accept DELETE, and any dictionary a misplaced `$all`. A type
+// with no known fields takes any object and stays open.
+type OperatorFree<T> = [keyof T] extends [never]
+  ? unknown
+  : { readonly [Name in OperatorName]?: undefined };
+
+// The type cannot know which field is the identity, so it admits them all;
+// the runtime requires exactly the identity.
+type ItemDelete<Element> = { readonly [Key in keyof Element]?: Element[Key] | undefined } & Delete;
 
 type DeltaItem<Element, Atomic, Keyed extends boolean> = Element extends Atomic
   ? Element
   : IsKnownOpaque<Element> extends true
     ? Element
     : Element extends object
-      ? Delta<Element, Atomic, Keyed> & { readonly $delete?: true | undefined }
+      ? Delta<Element, Atomic, Keyed> | ItemDelete<Element>
       : Element;
 
 /** Structurally distinctive built-ins that the runtime fold never enters. */

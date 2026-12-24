@@ -26,11 +26,12 @@ describe("configuration validation", () => {
     ["text after item marker", { replace: ["items[]x"] }],
     ["double item marker", { replace: ["items[][]"] }],
     ["unsafe segment", { replace: ["constructor.name"] }],
+    ["operator segment", { replace: ["order.$delete"] }],
   ])("rejects a %s path", (_case, options) => {
     expect(() => createMerger(options)).toThrow(KeyfoldConfigError);
   });
 
-  test.each(["", "$delete", "__proto__", "constructor", "prototype", "id[]", "a.b"])(
+  test.each(["", "$delete", "$all", "__proto__", "constructor", "prototype", "id[]", "a.b"])(
     "rejects identity field %j",
     (identityField) => {
       expect(() => createMerger({ keyBy: { items: identityField } })).toThrow(KeyfoldConfigError);
@@ -106,8 +107,14 @@ describe("configuration validation", () => {
     );
   });
 
-  test("rejects a non-boolean wireDeletes value from untyped JavaScript", () => {
-    expect(() => createMerger({ wireDeletes: "yes" } as never)).toThrow(/boolean/);
+  test("rejects an unknown option rather than ignoring it", () => {
+    for (const options of [
+      { keyby: { items: "id" } },
+      { wireDeletes: true },
+      { [Symbol("replace")]: [] },
+    ]) {
+      expect(() => createMerger(options as never)).toThrow(/unknown option/);
+    }
   });
 
   test.each([

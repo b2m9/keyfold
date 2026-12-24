@@ -1,8 +1,8 @@
 import { KeyfoldDiffError } from "./errors.js";
-import { enumerableOwnKeys, isPlainObject, isUnsafeKey } from "./objects.js";
+import { enumerableOwnKeys, isEnumerable, isPlainObject } from "./objects.js";
+import { DELETE, isReservedKey, isTombstone } from "./operators.js";
 import { compileOptions, fieldPath, ITEM, type PolicyNode } from "./paths.js";
 import { indexList } from "./reconcile.js";
-import { DELETE, DELETE_TOKEN } from "./sentinels.js";
 import type { Delta, MergeOptions } from "./types.js";
 
 type Fields = Record<PropertyKey, unknown>;
@@ -18,7 +18,8 @@ type Fields = Record<PropertyKey, unknown>;
  * become tombstones in that patch list or a `{ $all: [...] }` with bare
  * identities for unchanged items, preferring the smaller JSON when both work;
  * a move or an insert before an existing item always needs `{ $all }`. Which
- * form a list takes is not promised. Removed fields become `DELETE`.
+ * form a list takes is not promised. Removed fields become `DELETE`, which is
+ * plain JSON, so `JSON.stringify` alone carries the delta of JSON-safe states.
  *
  * Throws `KeyfoldDiffError` when no delta can express `next`, and
  * `KeyfoldMergeError` for a keyed list a merge would reject as a base.
@@ -36,7 +37,7 @@ export function createDiffer<T, Atomic = never>(
 export function createDiffer<T, Atomic = never>(
   options: MergeOptions = {},
 ): (base: T, next: T) => Delta<T, Atomic, true> {
-  const { root, wireDeletes } = compileOptions(options);
+  const root = compileOptions(options);
 
   return (base, next) => {
     // A delta's top level is always an object merge, so only a plain object
@@ -44,25 +45,19 @@ export function createDiffer<T, Atomic = never>(
     if (!isPlainObject(next)) {
       throw new KeyfoldDiffError("next must be a plain object");
     }
-    return (diff(base, next, root, wireDeletes, "") ?? {}) as Delta<T, Atomic, true>;
+    return (diff(base, next, root, "") ?? {}) as Delta<T, Atomic, true>;
   };
 }
 
 /** The delta for one position, or undefined when it needs no mention. */
-function diff(
-  base: unknown,
-  next: unknown,
-  policy: PolicyNode | undefined,
-  wireDeletes: boolean,
-  path: string,
-): unknown {
+function diff(base: unknown, next: unknown, policy: PolicyNode | undefined, path: string): unknown {
   // A shared reference holds the same data, so nothing below it is read.
   if (Object.is(base, next)) return undefined;
 
   if (policy?.replace !== true) {
     if (policy?.keyField !== undefined) {
       if (Array.isArray(next)) {
-        return diffList(base, next, policy.keyField, policy.children?.get(ITEM), wireDeletes, path);
+        return diffList(base, next, policy.keyField, policy.children?.get(ITEM), path);
       }
       // A delta reads any plain object at a keyed path as `{ $all }`, so one
       // can stand there only if it need not travel.
@@ -73,10 +68,10 @@ function diff(
         );
       }
     } else if (isPlainObject(next)) {
-      if (isPlainObject(base)) return diffObject(base, next, policy, wireDeletes, path);
+      if (isPlainObject(base)) return diffObject(base, next, policy, path);
       // An empty container is data, so it must materialize over an absent
       // or wrong-shaped value.
-      return diffObject({}, next, policy, wireDeletes, path) ?? {};
+      return diffObject({}, next, policy, path) ?? {};
     }
   }
 
@@ -90,7 +85,6 @@ function diffObject(
   base: Fields,
   next: Fields,
   policy: PolicyNode | undefined,
-  wireDeletes: boolean,
   path: string,
 ): Fields | undefined {
   let delta: Fields | undefined;
@@ -104,26 +98,30 @@ function diffObject(
     if (Object.is(baseValue, value)) continue;
 
     const at = fieldPath(path, key);
-    // A merge never writes an unsafe key; it only copies one along with the
+    // A merge never writes a reserved key; it only copies one along with the
     // record that holds it.
-    if (isUnsafeKey(key)) {
+    if (isReservedKey(key)) {
       if (sameData(baseValue, value)) continue;
       throw new KeyfoldDiffError(`'${at}' changed, and a merge never writes that key`);
-    }
-    if (value === DELETE || (wireDeletes && value === DELETE_TOKEN)) {
-      throw new KeyfoldDiffError(`'${at}' holds a delete operator, which a delta cannot carry`);
     }
 
     // Symbol keys never inherit policy, and the '[]' item edge cannot be
     // reached here, just as in the object fold.
     const childPolicy = typeof key === "string" ? policy?.children?.get(key) : undefined;
-    const change = diff(baseValue, value, childPolicy, wireDeletes, at);
-    if (change !== undefined) (delta ??= {})[key] = change;
+    const change = diff(baseValue, value, childPolicy, at);
+    if (change === undefined) continue;
+    // Only a replacement can be sent as one: folded objects never hold the key.
+    if (isTombstone(change)) {
+      throw new KeyfoldDiffError(
+        `'${at}' holds { $delete: true }, which a delta reads as a delete`,
+      );
+    }
+    (delta ??= {})[key] = change;
   }
 
   for (const key of enumerableOwnKeys(base)) {
     if (base[key] === undefined || isPresent(next, key)) continue;
-    if (isUnsafeKey(key)) {
+    if (isReservedKey(key)) {
       throw new KeyfoldDiffError(
         `'${fieldPath(path, key)}' was removed, and a merge never deletes that key`,
       );
@@ -139,24 +137,17 @@ function diffList(
   next: readonly unknown[],
   identityField: string,
   itemPolicy: PolicyNode | undefined,
-  wireDeletes: boolean,
   path: string,
 ): unknown {
-  const nextById = indexList(next, identityField, wireDeletes, path, "next");
+  const nextById = indexList(next, identityField, path, "next");
   // A merge folds a list onto a missing or wrong-shaped value as onto an
   // empty one, so every item is an insert.
-  const baseById = indexList(
-    Array.isArray(base) ? base : [],
-    identityField,
-    wireDeletes,
-    path,
-    "base",
-  );
+  const baseById = indexList(Array.isArray(base) ? base : [], identityField, path, "base");
 
   const entries: unknown[] = [];
   for (const [id, item] of nextById) {
     const baseItem = baseById.get(id);
-    const change = diff(baseItem, item, itemPolicy, wireDeletes, `${path}[]`);
+    const change = diff(baseItem, item, itemPolicy, `${path}[]`);
     if (change === undefined) {
       entries.push(id);
     } else if (baseItem === undefined || itemPolicy?.replace === true) {
@@ -244,7 +235,5 @@ function definedKeys(record: object): PropertyKey[] {
 // Presence is decided by ownership and enumerability, never by a plain read,
 // so an inherited `toString` is not a field.
 function isPresent(record: object, key: PropertyKey): boolean {
-  return (
-    Object.prototype.propertyIsEnumerable.call(record, key) && (record as Fields)[key] !== undefined
-  );
+  return isEnumerable(record, key) && (record as Fields)[key] !== undefined;
 }
