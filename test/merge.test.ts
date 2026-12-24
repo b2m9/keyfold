@@ -1,6 +1,15 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, test } from "vite-plus/test";
-import { createMerger, DELETE, KeyfoldMergeError, type Delta } from "../src/index.js";
+import {
+  createDiffer,
+  createMerger,
+  DELETE,
+  KeyfoldConfigError,
+  KeyfoldDiffError,
+  KeyfoldError,
+  KeyfoldMergeError,
+  type Delta,
+} from "../src/index.js";
 
 interface Profile {
   name: string;
@@ -354,4 +363,34 @@ describe("trusted config paths", () => {
     const merge = createMerger<Record<string, unknown>>().with({ keyBy: { items: "id" } });
     expect(() => merge({ items: [1, 2] }, { items: [3] })).toThrow(/not an object/);
   });
+});
+
+test("a field named '*' is ordinary data in states and deltas", () => {
+  type Starred = { "*"?: { a: number; tags: string[] }; box: { "*"?: number } };
+  const options = { replace: ["box"] } as const;
+  const merge = createMerger<Starred>().with(options);
+  const diff = createDiffer<Starred>().with(options);
+  const base: Starred = { "*": { a: 1, tags: ["x"] }, box: { "*": 1 } };
+
+  expect(merge(base, { "*": { a: 2 } })).toEqual({ ...base, "*": { a: 2, tags: ["x"] } });
+  expect(merge(base, { "*": DELETE })).toEqual({ box: { "*": 1 } });
+  const changed: Starred = { "*": { a: 1, tags: ["y"] }, box: { "*": 2 } };
+  const removed: Starred = { box: {} };
+  for (const next of [changed, removed]) {
+    const delta = JSON.parse(JSON.stringify(diff(base, next))) as typeof next;
+    expect(merge(base, delta)).toStrictEqual(next);
+  }
+});
+
+test("every keyfold error is a KeyfoldError that keeps its own class and name", () => {
+  const faults = [
+    [KeyfoldConfigError, () => createMerger().with({ replace: ["*"] } as never)],
+    [KeyfoldMergeError, () => createMerger()({}, null)],
+    [KeyfoldDiffError, () => createDiffer()({}, null)],
+  ] as const;
+  for (const [Class, fault] of faults) {
+    expect(fault).toThrow(KeyfoldError);
+    expect(fault).toThrow(Class);
+    expect(fault).toThrow(expect.objectContaining({ name: Class.name }));
+  }
 });

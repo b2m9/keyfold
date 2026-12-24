@@ -820,3 +820,30 @@ createMerger<any>().with({ keyBy: { "any.thing": "id" } });
 const mistyped = { keyBy: { "board.tasks": "id", "board.taks": "id" } } as const;
 // @ts-expect-error a typo next to a valid path
 createMerger<Board>().with(mistyped);
+
+// `*` is held back for a wildcard, so no path may use it, even where any other name passes.
+type Starred = {
+  "*": { rows: { id: string }[] };
+  byId: Record<string, { rows: { id: string }[] }>;
+  open: unknown;
+  tagged: { "*": string }[];
+};
+createMerger<Starred>().with(
+  // @ts-expect-error not a declared field
+  { replace: ["*"] },
+);
+createMerger<Starred>().with(
+  // @ts-expect-error nor a dictionary entry
+  { replace: ["byId.*"] },
+);
+createMerger<Starred>().with(
+  // @ts-expect-error nor a step to a list
+  { keyBy: { "byId.*.rows": "id" } },
+);
+createMerger<Starred>().with(
+  // @ts-expect-error nor below an unknown field
+  { replace: ["open.*[]"] },
+);
+// Part of a name is not reserved, and an identity is a field name rather than a path.
+createMerger<Starred>().with({ keyBy: { tagged: "*" }, replace: ["byId.a*"] });
+export const starred: Delta<Starred> = { "*": { rows: [] } };

@@ -51,7 +51,7 @@ test("folds like the model over a sequence of deltas", () => {
               evolve(options, step.toward.g, current, step.toward.other) as Tree,
             );
           } catch (error) {
-            if (error instanceof KeyfoldDiffError || error instanceof KeyfoldMergeError) continue;
+            if (error instanceof KeyfoldDiffError) continue;
             throw error;
           }
         }

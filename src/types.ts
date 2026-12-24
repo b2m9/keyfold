@@ -102,7 +102,8 @@ export interface PlainDiffer<T, Atomic = never> extends Differ<T> {
  * The options type `O` with each literal path checked against the state `T`,
  * as `with` takes it: a path names a position of `T`, and an identity is
  * a required `string | number` field of every item the list can hold. Paths
- * below an `unknown` field and paths without a literal type pass unchecked.
+ * without a literal type pass unchecked, and so do paths below an `unknown`
+ * field, apart from the reserved segment `*`.
  *
  * Exported so that a consumer's emitted declarations can name it. Inlined, it
  * expands without end.
@@ -169,10 +170,17 @@ type CheckedReplace<T, Paths extends readonly unknown[], Atomic> = {
 };
 
 type CheckedPath<T, P, Atomic> = P extends string
-  ? [IsExact<P>, At<T, P, Atomic>] extends [true, never]
-    ? NearPath<T, P, Atomic>
-    : P
+  ? HasWildcard<P> extends true
+    ? never
+    : [IsExact<P>, At<T, P, Atomic>] extends [true, never]
+      ? NearPath<T, P, Atomic>
+      : P
   : P;
+
+/** Checked on its own: the paths near a dictionary entry match any name, `*` included. */
+type HasWildcard<P extends string> = `.${P}.` extends `${string}.*${"." | "[]."}${string}`
+  ? true
+  : false;
 
 /** Names the cause when shared options lost their literal types, for the compiler's message. */
 interface NeedsAsConst<Identity> {
@@ -217,9 +225,12 @@ type StepInto<T, Segment extends string, Atomic> = Segment extends `${infer Name
 // Unlike NonNullable, it leaves unknown unknown.
 type Present<V> = Exclude<V, null | undefined>;
 
-type FieldAt<T, Name extends string, Atomic> = unknown extends T
-  ? T
-  : FieldNamed<Mergeable<T, Atomic>, Name>;
+// `*` is reserved in a path, so it names no field, not even an entry or an unknown one.
+type FieldAt<T, Name extends string, Atomic> = Name extends "*"
+  ? never
+  : unknown extends T
+    ? T
+    : FieldNamed<Mergeable<T, Atomic>, Name>;
 
 /** The fields that a path or identity can mean: a string cannot tell `0` from `"0"`. */
 type FieldNamed<V, Name extends string> = V extends unknown
@@ -247,9 +258,11 @@ type NearPath<T, Path extends string, Atomic> = Path extends `${infer Head}.${in
 
 type SegmentsOf<V, Atomic> = V extends unknown
   ? {
-      [K in keyof V]-?: K extends string | number
-        ? NameOf<K> | ([ItemOf<Present<V[K]>, Atomic>] extends [never] ? never : `${NameOf<K>}[]`)
-        : never;
+      [K in keyof V]-?: K extends "*"
+        ? never
+        : K extends string | number
+          ? NameOf<K> | ([ItemOf<Present<V[K]>, Atomic>] extends [never] ? never : `${NameOf<K>}[]`)
+          : never;
     }[keyof V]
   : never;
 

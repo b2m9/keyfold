@@ -1,5 +1,5 @@
 import { configurable } from "./configure.js";
-import { KeyfoldDiffError } from "./errors.js";
+import { KeyfoldDiffError, KeyfoldMergeError } from "./errors.js";
 import { enumerableOwnKeys, isEnumerable, isPlainObject } from "./objects.js";
 import { DELETE, isReservedKey, isTombstone } from "./operators.js";
 import { fieldPath, ITEM, type PolicyNode } from "./paths.js";
@@ -22,8 +22,8 @@ type Fields = Record<PropertyKey, unknown>;
  * form a list takes is not promised. Removed fields become `DELETE`, which is
  * plain JSON, so `JSON.stringify` alone carries the delta of JSON-safe states.
  *
- * Throws `KeyfoldDiffError` when no delta can express `next`, and
- * `KeyfoldMergeError` for a keyed list a merge would reject as a base.
+ * Throws `KeyfoldDiffError` when no delta can express `next`, or when it reads
+ * a keyed list, in either state, that a merge would reject as a base.
  *
  * `createDiffer<State>()` diffs without options, and
  * `createDiffer<State>().with(options)` with them, for a merger with the same ones.
@@ -35,7 +35,16 @@ export function createDiffer<T, Atomic = never>(): PlainDiffer<T, Atomic> {
     if (!isPlainObject(next)) {
       throw new KeyfoldDiffError("next must be a plain object");
     }
-    return diff(base, next, policy, "") ?? {};
+    try {
+      return diff(base, next, policy, "") ?? {};
+    } catch (error) {
+      // The list checks are the merge's own. Their error is renamed here, so a
+      // caller that falls back on a failed diff has one class to catch.
+      if (error instanceof KeyfoldMergeError) {
+        throw new KeyfoldDiffError(error.message, { cause: error });
+      }
+      throw error;
+    }
   }) as PlainDiffer<T, Atomic>;
 }
 

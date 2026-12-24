@@ -27,6 +27,8 @@ describe("configuration validation", () => {
     ["double item marker", { replace: ["items[][]"] }],
     ["unsafe segment", { replace: ["constructor.name"] }],
     ["operator segment", { replace: ["order.$delete"] }],
+    ["wildcard replace", { replace: ["byId.*"] }],
+    ["wildcard keyBy", { keyBy: { "byId.*.items": "id" } }],
   ] satisfies [string, MergeOptions][])("rejects a %s path", (_case, options: MergeOptions) => {
     expect(() => createMerger().with(options)).toThrow(KeyfoldConfigError);
   });
@@ -39,6 +41,12 @@ describe("configuration validation", () => {
       );
     },
   );
+
+  test("reserves '*' only as a whole path segment", () => {
+    expect(() =>
+      createMerger().with({ keyBy: { items: "*" }, replace: ["a*", "**"] }),
+    ).not.toThrow();
+  });
 
   test("rejects a keyBy path ending in []", () => {
     expect(() => createMerger().with({ keyBy: { "items[]": "id" } })).toThrow(/addresses items/);
