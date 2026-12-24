@@ -844,6 +844,11 @@ createMerger<Starred>().with(
   // @ts-expect-error nor below an unknown field
   { replace: ["open.*[]"] },
 );
+declare const maybeStarred: "byId.*" | "byId.a";
+createMerger<{ byId: Record<string, null> }>().with(
+  // @ts-expect-error nor beside a path whose suggestions match any name
+  { replace: [maybeStarred] },
+);
 // Part of a name is not reserved, and an identity is a field name rather than a path.
 createMerger<Starred>().with({ keyBy: { tagged: "*" }, replace: ["byId.a*"] });
 export const starred: Delta<Starred> = { "*": { rows: [] } };

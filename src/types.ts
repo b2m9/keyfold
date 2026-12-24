@@ -169,18 +169,17 @@ type CheckedReplace<T, Paths extends readonly unknown[], Atomic> = {
   readonly [I in keyof Paths]: CheckedPath<T, Paths[I], Atomic>;
 };
 
-type CheckedPath<T, P, Atomic> = P extends string
-  ? HasWildcard<P> extends true
-    ? never
-    : [IsExact<P>, At<T, P, Atomic>] extends [true, never]
+// A path near a dictionary entry can be any name, `*` included, so a union that
+// holds a `*` path is refused before any of its members can offer one.
+type CheckedPath<T, P, Atomic> = [WildcardIn<P>] extends [never]
+  ? P extends string
+    ? [IsExact<P>, At<T, P, Atomic>] extends [true, never]
       ? NearPath<T, P, Atomic>
       : P
-  : P;
+    : P
+  : never;
 
-/** Checked on its own: the paths near a dictionary entry match any name, `*` included. */
-type HasWildcard<P extends string> = `.${P}.` extends `${string}.*${"." | "[]."}${string}`
-  ? true
-  : false;
+type WildcardIn<P> = Extract<`.${P & string}.`, `${string}.*${"." | "[]."}${string}`>;
 
 /** Names the cause when shared options lost their literal types, for the compiler's message. */
 interface NeedsAsConst<Identity> {
