@@ -202,12 +202,20 @@ flagSwap(flagged, { flags: DELETE });
 createMerger<typeof flagged>().with({} as MergeOptions)(flagged, { flags: DELETE });
 
 // Beside anything else the marker is data to a swap and an error to the fold.
-type Swappable = { swapped?: { x: number; y: number }; rows?: { id: string }[]; model?: Model };
+type Swappable = {
+  swapped?: { x: number; y: number };
+  tags?: string[];
+  rows?: { id: string }[];
+  model?: Model;
+  name?: string;
+  error?: Error;
+};
 const swappableMerge = createMerger<Swappable, Model>().with({
-  replace: ["swapped"],
+  replace: ["swapped", "tags"],
   keyBy: { rows: "id" },
 });
-swappableMerge({}, { swapped: DELETE, rows: DELETE, model: DELETE });
+swappableMerge({}, { swapped: DELETE, tags: DELETE, rows: DELETE });
+swappableMerge({}, { model: DELETE, name: DELETE, error: DELETE });
 // @ts-expect-error a partial value would be stored, marker included
 swappableMerge({}, { swapped: { $delete: true, x: 1 } });
 // @ts-expect-error a complete list carries no marker
@@ -221,6 +229,14 @@ swappableMerge({}, { swapped: mixedSwap });
 const mixedList = { $delete: true, $all: [] } as const;
 // @ts-expect-error a complete list carries no marker
 swappableMerge({}, { rows: mixedList });
+const mixedLength = { $delete: true, length: 0 } as const;
+// @ts-expect-error a member of a list would be stored in place of the list
+swappableMerge({}, { tags: mixedLength });
+// @ts-expect-error nor does a delete mention a member of a string
+swappableMerge({}, { name: mixedLength });
+const mixedError = { $delete: true, name: "Error", message: "failed" } as const;
+// @ts-expect-error a whole error carries no marker
+swappableMerge({}, { error: mixedError });
 const decodedDelete = { $delete: true } as const;
 swappableMerge({}, { swapped: decodedDelete, rows: { $delete: true, $all: undefined } });
 // A delete inherits what a class may declare.

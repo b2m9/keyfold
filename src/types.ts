@@ -351,7 +351,7 @@ type ValueDelta<V, R extends string, Atomic> = "[swap" extends R
           ? V
           : ListDelta<Present<Item>, Step<R, "[]">, Step<R, "[by">, Atomic>
         : IsOpaque<V> extends true
-          ? V
+          ? Whole<V>
           : [Step<R, "[by">] extends [never]
             ? Fields<V, R, Atomic>
             : never;
@@ -384,11 +384,12 @@ type Fields<V, R extends string, Atomic> = [keyof V] extends [never]
     } & NoOperator;
 
 // A delete mentions nothing else. TypeScript reports an extra field only on a
-// fresh literal, so the fields a delete lacks are ruled out by name.
-type DeleteOf<V> = Delete & { readonly [K in Lacking<V> | "$all"]?: undefined };
-type Lacking<V> = V extends Scalar | readonly unknown[]
-  ? never
-  : keyof { [K in keyof V as Delete extends Record<K, unknown> ? never : K]: 0 };
+// fresh literal, so every key of the value that a delete lacks is ruled out by
+// name, the members of a list or a string included.
+type DeleteOf<V> = Delete & {
+  readonly [K in KeyOf<V> | "$all" as Delete extends Record<K, unknown> ? never : K]?: undefined;
+};
+type KeyOf<V> = V extends unknown ? keyof V : never;
 
 // Operator names are never fields of a delta: without this, a required
 // dictionary would accept DELETE, and any dictionary a misplaced `$all`.
