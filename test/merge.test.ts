@@ -81,7 +81,7 @@ describe("object folding", () => {
     // Pins the documented limit rather than a desirable behavior. Cyclic input
     // is outside the contract, but only a cycle the fold recurses through
     // costs anything; carrying one across adds no traversal.
-    const mergeUnknown = createMerger<Record<string, unknown>>({ replace: ["cfg"] });
+    const mergeUnknown = createMerger<Record<string, unknown>>().with({ replace: ["cfg"] });
     const cyclic: Record<string, unknown> = { name: "c" };
     cyclic.self = cyclic;
     const unkeyed = [cyclic];
@@ -169,7 +169,7 @@ describe("object folding", () => {
 
 describe("top-level delta", () => {
   type State = { title?: string; tasks: { id: string }[] };
-  const merge = createMerger<State>({ keyBy: { tasks: "id" } });
+  const merge = createMerger<State>().with({ keyBy: { tasks: "id" } });
 
   class Task {
     id = "a";
@@ -231,7 +231,7 @@ describe("immutability and structural sharing", () => {
 
 describe("replace paths", () => {
   test("materializes an explicitly replaced empty object", () => {
-    const merge = createMerger<Record<string, unknown>>({ replace: ["settings"] });
+    const merge = createMerger<Record<string, unknown>>().with({ replace: ["settings"] });
     const settings = {};
     const next = merge({}, { settings });
 
@@ -239,7 +239,7 @@ describe("replace paths", () => {
   });
 
   test("swap an object subtree wholesale", () => {
-    const merge = createMerger<Profile>({ replace: ["address"] });
+    const merge = createMerger<Profile>().with({ replace: ["address"] });
     const address = { line1: "1 New Road", city: "Berlin" };
     const next = merge(profile(), { address });
 
@@ -248,15 +248,15 @@ describe("replace paths", () => {
   });
 
   test("copy nested operators verbatim in a replacement (documented UB)", () => {
-    const merge = createMerger<Profile>({ replace: ["address"] });
+    const merge = createMerger<Profile>().with({ replace: ["address"] });
     const address = { line1: "1 New Road", city: "Berlin", line2: DELETE };
-    const next = merge(profile(), { address } as unknown as Delta<Profile>);
+    const next = merge(profile(), { address } as unknown as Profile);
 
     expect((next.address as Record<string, unknown>).line2).toBe(DELETE);
   });
 
   test("still interprets a field delete at the replace path itself", () => {
-    const merge = createMerger<{ note?: { text: string } }>({ replace: ["note"] });
+    const merge = createMerger<{ note?: { text: string } }>().with({ replace: ["note"] });
     expect(merge({ note: { text: "hello" } }, { note: DELETE })).toEqual({});
   });
 });
@@ -344,14 +344,14 @@ describe("plain-object safety", () => {
 
 describe("trusted config paths", () => {
   test("a typo silently leaves the real array unkeyed", () => {
-    const merge = createMerger<Record<string, unknown>>({ keyBy: { itmes: "id" } });
+    const merge = createMerger<Record<string, unknown>>().with({ keyBy: { itmes: "id" } });
     const next = merge({ items: [{ id: "a" }, { id: "b" }] }, { items: [{ id: "b", value: 2 }] });
 
     expect(next.items).toEqual([{ id: "b", value: 2 }]);
   });
 
   test("a keyBy policy landing on primitives fails at merge time", () => {
-    const merge = createMerger<Record<string, unknown>>({ keyBy: { items: "id" } });
+    const merge = createMerger<Record<string, unknown>>().with({ keyBy: { items: "id" } });
     expect(() => merge({ items: [1, 2] }, { items: [3] })).toThrow(/not an object/);
   });
 });

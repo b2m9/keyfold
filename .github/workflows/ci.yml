@@ -25,3 +25,23 @@ jobs:
           run-install: false
       - run: vp install --frozen-lockfile
       - run: vp run check
+
+  types:
+    strategy:
+      matrix:
+        # The oldest supported TypeScript, then the last minor of each major.
+        typescript: ["5.4.5", "5.9.3", "6.0.3", "7.0.2"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          node-version: 24
+          cache: true
+          run-install: false
+      - run: vp install --frozen-lockfile
+      - run: vp run build
+      - run: >-
+          npx --yes --package typescript@${{ matrix.typescript }} -c
+          'tsc --version && tsc -p tsconfig.test.json &&
+          tsc -p test/consumer && tsc -p test/consumer/tsconfig.use.json'

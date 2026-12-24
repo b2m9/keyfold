@@ -2,7 +2,7 @@
 // derivation) and returns a step function; only the step function is timed.
 // Import this module through measure.ts, which sets NODE_ENV first.
 
-import { createMerger } from "@b2m9/keyfold";
+import { createMerger, type MergeOptions } from "@b2m9/keyfold";
 import { replaceEqualDeep } from "@tanstack/query-core";
 import { applyPatch, type Operation } from "fast-json-patch/index.mjs";
 import { applyPatches, enablePatches, produce, type Patch } from "immer";
@@ -126,14 +126,14 @@ function lodashDelta(prev: Obj, delta: Obj, keyBy: KeyBy, path = ""): Obj | unde
 // One adapter for every keyfold build, so compare.ts times a baseline build
 // through exactly the code path the contender table uses.
 export const keyfoldAdapter =
-  (create: typeof createMerger) =>
+  (create: (options: MergeOptions) => (state: Obj, delta: Obj) => Obj) =>
   (w: Workload): Step => {
-    const merge = create<Obj>({ keyBy: w.keyBy });
+    const merge = create({ keyBy: w.keyBy });
     return (s, i) => merge(s, w.steps[i]!);
   };
 
 export const contenders: Contender[] = [
-  { name: "keyfold", prepare: keyfoldAdapter(createMerger) },
+  { name: "keyfold", prepare: keyfoldAdapter(createMerger<Obj>().with) },
   {
     name: "spread reducer (hand-written)",
     prepare: (w) => (s, i) => spread(s, w.steps[i]!, w.keyBy),

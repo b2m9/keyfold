@@ -3,5 +3,6 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["test", "vite.config.ts"]
+  "include": ["test", "vite.config.ts"],
+  "exclude": ["test/consumer"]
 }

@@ -1,12 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import {
-  createDiffer,
-  createMerger,
-  DELETE,
-  KeyfoldMergeError,
-  type Delta,
-  type MergeOptions,
-} from "../src/index.js";
+import { createDiffer, createMerger, DELETE, KeyfoldMergeError, type Delta } from "../src/index.js";
 
 interface State {
   note?: string;
@@ -22,14 +15,14 @@ const base: State = {
   items: [{ id: "a", label: "remove me" }],
 };
 
-const options = { keyBy: { items: "id" }, replace: ["literal"] } satisfies MergeOptions;
-const merge = createMerger<State>(options);
+const options = { keyBy: { items: "id" }, replace: ["literal"] } as const;
+const merge = createMerger<State>().with(options);
 const send = <T>(delta: T): T => JSON.parse(JSON.stringify(delta)) as T;
 
 describe("deltas over JSON", () => {
   test("a diffed field delete survives plain JSON at every interpreted position", () => {
     const next: State = { tags: ["old"], items: [{ id: "a" }] };
-    const delta = createDiffer<State>(options)(base, next);
+    const delta = createDiffer<State>().with(options)(base, next);
 
     expect(JSON.stringify(delta)).toBe(
       '{"items":[{"id":"a","label":{"$delete":true}}],"note":{"$delete":true},"literal":{"$delete":true}}',
@@ -55,7 +48,7 @@ describe("deltas over JSON", () => {
         throw new Error("a hidden marker was read");
       },
     });
-    const mergeBlob = createMerger<Record<string, unknown>>({ replace: ["blob"] });
+    const mergeBlob = createMerger<Record<string, unknown>>().with({ replace: ["blob"] });
     const next = mergeBlob({ a: 1, blob: 1 }, { a: hidden, blob: hidden });
 
     expect(next.a).toEqual({});
@@ -77,7 +70,7 @@ describe("deltas over JSON", () => {
 
     const marked: State = { ...base, items: [hide({ id: "a", label: "old" })] };
     expect(merge(marked, { items: [{ id: "a", label: "new" }] }).items).toEqual(relabeled);
-    expect(createDiffer<State>(options)(marked, { ...base, items: relabeled })).toEqual({
+    expect(createDiffer<State>().with(options)(marked, { ...base, items: relabeled })).toEqual({
       items: relabeled,
     });
   });
@@ -85,7 +78,7 @@ describe("deltas over JSON", () => {
   test("a replacement or an unkeyed array holds operators as data", () => {
     const literal = { $delete: true, value: { $delete: true } };
     const tags = [{ $delete: true }];
-    const next = merge(base, { literal, tags } as Delta<State>);
+    const next = merge(base, { literal, tags } as unknown as Delta<State, typeof options>);
 
     expect(next.literal).toBe(literal);
     expect(next.tags).toBe(tags);
@@ -99,13 +92,15 @@ describe("deltas over JSON", () => {
     ["an operator beside a valid write", { tags: ["new"], note: { $delete: 1 } }],
   ])("rejects %s without touching the base", (_case, delta) => {
     const snapshot = structuredClone(base);
-    expect(() => merge(base, delta as unknown as Delta<State>)).toThrow(KeyfoldMergeError);
+    expect(() => merge(base, delta as unknown as Delta<State, typeof options>)).toThrow(
+      KeyfoldMergeError,
+    );
     expect(base).toEqual(snapshot);
   });
 
   test("a decoded complete list of bare identities keeps items and replays by reference", () => {
     const listed = { ...base, items: [{ id: "a" }, { id: "b" }] };
-    const parse = () => JSON.parse('{"items":{"$all":["b","a"]}}') as Delta<State>;
+    const parse = () => JSON.parse('{"items":{"$all":["b","a"]}}') as Delta<State, typeof options>;
     const once = merge(listed, parse());
 
     expect(once.items).toEqual([listed.items[1], listed.items[0]]);

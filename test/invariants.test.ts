@@ -6,6 +6,7 @@ import {
   KeyfoldDiffError,
   KeyfoldMergeError,
   type Delta,
+  type GeneratedDelta,
   type MergeOptions,
 } from "../src/index.js";
 import {
@@ -51,10 +52,11 @@ describe("merger invariants", () => {
       tags?: string[];
       items: Array<{ id: string }>;
     }
-    const merge = createMerger<Shape>({ keyBy: { items: "id" }, replace: ["meta"] });
+    const options = { keyBy: { items: "id" }, replace: ["meta"] } as const;
+    const merge = createMerger<Shape>().with(options);
     const base: Shape = { meta: {}, items: [] };
     const reapply = (frame: string) => {
-      const parse = () => JSON.parse(frame) as Delta<Shape>;
+      const parse = () => JSON.parse(frame) as Delta<Shape, typeof options>;
       const once = merge(base, parse());
       return { once, again: merge(once, parse()) };
     };
@@ -72,7 +74,7 @@ describe("merger invariants", () => {
 
     // A primitive replacement survives decoding, so the line falls at what
     // parsing allocates rather than at replacement itself.
-    const mergePrimitive = createMerger<{ meta: string }>({ replace: ["meta"] });
+    const mergePrimitive = createMerger<{ meta: string }>().with({ replace: ["meta"] });
     const parsePrimitive = () => JSON.parse('{"meta":"new"}') as Delta<{ meta: string }>;
     const primitive = mergePrimitive({ meta: "old" }, parsePrimitive());
     expect(mergePrimitive(primitive, parsePrimitive())).toBe(primitive);
@@ -85,7 +87,7 @@ describe("merger invariants", () => {
     const cases = policy.chain((drawn) => fc.tuple(fc.constant(drawn), state, jsonDelta(drawn)));
     fc.assert(
       fc.property(cases, ([drawn, base, delta]) => {
-        const merge = createMerger<Tree>(mergeOptions(drawn));
+        const merge = createMerger<Tree>().with(mergeOptions(drawn));
         const decoded = JSON.parse(JSON.stringify(delta)) as Delta<Tree>;
         let expected: Tree;
         try {
@@ -115,7 +117,7 @@ describe("merger invariants", () => {
       );
     fc.assert(
       fc.property(cases, ([drawn, base, kept]) => {
-        const merge = createMerger<Tree>(mergeOptions(drawn));
+        const merge = createMerger<Tree>().with(mergeOptions(drawn));
         const next = merge(base, { items: { $all: kept.map((item) => item.id) } } as Delta<Tree>);
         const items = base.items as Tree[];
 
@@ -141,7 +143,7 @@ describe("merger invariants", () => {
         const options = mergeOptions(drawn);
         const pick = () => coins.next().value === true;
         const delta = restate(base, options, pick) as Delta<Tree>;
-        expect(createMerger<Tree>(options)(base, delta)).toBe(base);
+        expect(createMerger<Tree>().with(options)(base, delta)).toBe(base);
       }),
       fuzz,
     );
@@ -164,7 +166,7 @@ describe("differ invariants", () => {
         const model = createModel(options);
         deepFreeze(base);
         deepFreeze(next);
-        const delta = deepFreeze(createDiffer<Tree>(options)(base, next));
+        const delta = deepFreeze(createDiffer<Tree>().with(options)(base, next));
         for (const leg of json ? [delta, decode(delta)] : [delta]) {
           const result = foldsBack(options, base, next, leg);
           expect(difference(result, model(base, leg))).toBeUndefined();
@@ -190,9 +192,9 @@ describe("differ invariants", () => {
         const options = mergeOptions(drawn);
         deepFreeze(base);
         const next = deepFreeze(evolve(options, g, base, other)) as Tree;
-        let delta: Delta<Tree, never, true>;
+        let delta: GeneratedDelta<Tree, MergeOptions>;
         try {
-          delta = createDiffer<Tree>(options)(base, next);
+          delta = createDiffer<Tree>().with(options)(base, next);
         } catch (error) {
           // A representable pair must diff. Which class names which fault is
           // pinned by the isolated faults below: a fault elsewhere in the tree
@@ -255,7 +257,7 @@ describe("differ invariants", () => {
           ],
         };
         const [target, expected] = faulty[fault];
-        expect(() => createDiffer<Tree>(mergeOptions(drawn))(base, target as Tree)).toThrow(
+        expect(() => createDiffer<Tree>().with(mergeOptions(drawn))(base, target as Tree)).toThrow(
           expected,
         );
       }),
@@ -272,13 +274,18 @@ const jsonSafe = (value: unknown) => sameData(decode(value), value);
  * it, into `next`'s data, keeps `base`'s reference wherever the data did not
  * change, and leaves nothing more to diff.
  */
-function foldsBack(options: MergeOptions, base: Tree, next: Tree, delta: Delta<Tree, never, true>) {
-  const merge = createMerger<Tree>(options);
+function foldsBack(
+  options: MergeOptions,
+  base: Tree,
+  next: Tree,
+  delta: GeneratedDelta<Tree, MergeOptions>,
+) {
+  const merge = createMerger<Tree>().with(options);
   const result = merge(base, delta);
   expect(sameData(result, next), JSON.stringify(delta)).toBe(true);
   expect(sharingFault(options, base, result, next)).toBeUndefined();
   expect(sameData(merge(deepFreeze(deepCopy(base)), delta), next)).toBe(true);
-  expect(Reflect.ownKeys(createDiffer<Tree>(options)(result, next))).toEqual([]);
+  expect(Reflect.ownKeys(createDiffer<Tree>().with(options)(result, next))).toEqual([]);
   return result;
 }
 
