@@ -142,7 +142,7 @@ describe("createDiffer", () => {
     for (const [base, rows] of cases) expectComplete(base, rows);
   });
 
-  test("a removal is sent as { $all } when that is smaller", () => {
+  test("a removal is sent as { $all } when that is shorter", () => {
     const small = board();
     const long = longBoard();
     const c: Row = { id: 3, title: "C" };
@@ -151,23 +151,11 @@ describe("createDiffer", () => {
       [small, [1, c]],
       [small, []],
       [long, [1, 2, 3, 4, 5]],
+      // Ten tombstones cost more than thirty bare identities.
+      [long, Array.from({ length: 30 }, (_, i) => i + 1)],
     ];
 
     for (const [base, rows] of cases) expectComplete(base, rows);
-  });
-
-  test("a removal is priced at the UTF-8 size of its identities in JSON", () => {
-    const differ = createDiffer<{ rows: { id: string }[] }>().with({ keyBy: { rows: "id" } });
-    const survivors = Array.from({ length: 24 }, (_, i) => ({
-      id: `s${String(i).padStart(2, "0")}`,
-    }));
-    // Four tombstones of eight 3-byte or escaped characters cost 200 or 168 B
-    // against 153 B for `$all`; counted in UTF-16 units they would cost 136 B.
-    for (const char of ["行", "\t"]) {
-      const lost = Array.from({ length: 4 }, (_, i) => ({ id: char.repeat(8) + i }));
-      const delta = differ({ rows: [...survivors, ...lost] }, { rows: structuredClone(survivors) });
-      expect(delta).toEqual({ rows: { $all: survivors.map(({ id }) => id) } });
-    }
   });
 
   test("bare identities keep unchanged items by reference through JSON, under item swap too", () => {

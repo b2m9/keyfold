@@ -94,7 +94,7 @@ may affect performance; the method is in `docs/benchmarks.md`.
   opening of a boundary, and still never interprets operators inside one. A
   patch list updates, appends, and tombstones removals while the survivors
   keep base order; a move or an insert before a survivor uses `{ $all }`, and
-  so does a removal that `{ $all }` spells smaller in JSON. Which form it picks
+  so does a removal that `{ $all }` spells shorter in JSON. Which form it picks
   is not a guarantee. Its field deletes are always `DELETE`, so
   `JSON.stringify` alone carries a JSON-safe diff. It throws
   `KeyfoldDiffError`, never the merger's class, for a `next` that is not a
