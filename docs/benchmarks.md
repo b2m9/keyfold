@@ -165,18 +165,18 @@ step and left its input values unchanged.
 
 ### Bundle size
 
-_a54015d, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, 2026-12-23_
+_13e5750, Node v24.24.0, NODE_ENV=production, Apple M5 Pro, 2026-12-25_
 
 Minified, and minified plus gzip level 9, of each contender's tree-shaken
 entry point, bundled for the browser by Rolldown (`size.ts`). keyfold is
-bundled from its shipped `dist`. On v0.6.0 (`db20d40`), measured the same way,
-`createMerger` is 7.36 KiB and 2.73 KiB, and `createDiffer` 6.78 KiB and
-2.62 KiB.
+bundled from its shipped `dist`. On v0.7.0 (`07718ab`), measured the same way,
+`createMerger` is 7.18 KiB and 2.69 KiB, and `createDiffer` 6.75 KiB and
+2.61 KiB.
 
 | entry point                             |       min |   min+gz |
 | --------------------------------------- | --------: | -------: |
-| keyfold createMerger                    |  7.18 KiB | 2.69 KiB |
-| keyfold createDiffer                    |  6.75 KiB | 2.61 KiB |
+| keyfold createMerger                    |  7.43 KiB | 2.76 KiB |
+| keyfold createDiffer                    |  6.88 KiB | 2.61 KiB |
 | spread reducer (hand-written)           |  0.45 KiB | 0.29 KiB |
 | immer produce                           | 10.50 KiB | 4.12 KiB |
 | immer applyPatches + enablePatches      | 13.83 KiB | 5.23 KiB |
@@ -303,4 +303,4 @@ The largest median against `origin/main` is 1.006 (W4 and W5), well under
   W2's removals.
 - **keyfold is not the smallest.** The hand-written reducer (0.29 KiB),
   `replaceEqualDeep` (0.49 KiB) and json-merge-patch (0.58 KiB) are a fraction
-  of keyfold's 2.69 KiB.
+  of keyfold's 2.76 KiB.
